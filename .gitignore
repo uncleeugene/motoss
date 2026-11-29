@@ -1,0 +1,13 @@
+# Real configs (with link passwords) and mail samples: never commit.
+/pieces/
+
+# Build output
+/motoss
+/dist/
+*.test
+*.out
+
+# Local databases
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
