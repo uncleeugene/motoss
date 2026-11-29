@@ -3,6 +3,7 @@
 
 # Build output
 /motoss
+/cmd/motoss/motoss
 /dist/
 *.test
 *.out
