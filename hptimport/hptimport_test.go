@@ -68,6 +68,7 @@ include /etc/ftn/fechoes.cfg
 EchoArea ru.home /m/ru.home -b squish -g FIDO -dupecheck del -dupehistory 14 2:5083/444 2:5083/85.1
 EchoArea fido.test passthrough -g FIDO -dupecheck del -dupehistory 14 -$m 200 2:5083/444 -r
 EchoArea 1.my.mail /m/my -b squish
+EchoArea fido.intl /m/intl -sbkeep(229/0 5020/1042) -sbkeepall 2:5083/444
 `)
 	res, err := Import(main, Options{Charset: "CP866"})
 	if err != nil {
@@ -90,10 +91,15 @@ EchoArea 1.my.mail /m/my -b squish
 	if c.LinkDefaults.AutoCreateArea == nil || c.LinkDefaults.AutoCreateArea.DupeCheck != "del" {
 		t.Errorf("link defaults %+v", c.LinkDefaults)
 	}
-	if c.AreaDefaults.Group != "FIDO" || c.AreaDefaults.DupeCheck != "del" || c.AreaDefaults.DupeHistory != 14 || c.AreaDefaults.Charset != "CP866" {
+	// Two areas have no group, so the group is not a default.
+	if c.AreaDefaults.Group != "" || c.EchoAreas[0].Group != "FIDO" || c.EchoAreas[3].Group != "" ||
+		c.AreaDefaults.DupeCheck != "del" || c.AreaDefaults.DupeHistory != 14 || c.AreaDefaults.Charset != "CP866" {
 		t.Errorf("area defaults %+v", c.AreaDefaults)
 	}
-	if len(c.EchoAreas) != 3 || c.EchoAreas[2].DupeCheck != "off" || c.EchoAreas[1].MaxMessages != 200 {
+	if intl := c.EchoAreas[3]; len(intl.SeenByKeep) != 2 || intl.SeenByKeep[1] != "5020/1042" || intl.SeenByKeepAll == nil || !*intl.SeenByKeepAll {
+		t.Errorf("sbkeep import: %+v", intl)
+	}
+	if len(c.EchoAreas) != 4 || c.EchoAreas[2].DupeCheck != "off" || c.EchoAreas[1].MaxMessages != 200 {
 		t.Errorf("areas %+v", c.EchoAreas)
 	}
 	if c.Paths.MessageBase != "/data/mail/msgbase.sqlite" || len(c.Routes) != 2 {

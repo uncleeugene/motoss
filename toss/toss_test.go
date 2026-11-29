@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -681,5 +682,106 @@ func TestPassthrough(t *testing.T) {
 	e.packet(e.cfg.SecureInbound, "2:5083/444", "pw444", msg)
 	if st := e.run(); st.Dupes != 1 || st.Forwarded != 0 {
 		t.Errorf("duplicate through passthrough: %+v", st)
+	}
+}
+
+func seenOf(t *testing.T, m *pkt.Message) map[string]bool {
+	t.Helper()
+	_, text, _ := m.SplitArea()
+	out := map[string]bool{}
+	for _, n := range msgtext.Parse(text).SeenBy() {
+		out[n.String()] = true
+	}
+	return out
+}
+
+// Zone gating: echomail from zone 1 reaches zone 2 links without zone 1's
+// SEEN-BY; echomail leaving zone 2 keeps its SEEN-BY (the gate on the other
+// side strips it).
+func TestZoneGating(t *testing.T) {
+	e := newEnv(t, "pw444")
+	e.ts.cfg.Links = append(e.ts.cfg.Links,
+		Link{Addr: addr("1:229/426"), Password: "z1", EchoFlavor: bso.Normal, NetFlavor: bso.Normal},
+		Link{Addr: addr("1:229/100"), Password: "z1b", EchoFlavor: bso.Normal, NetFlavor: bso.Normal})
+	e.ts.cfg.Areas = append(e.ts.cfg.Areas, Area{Tag: "fido.intl", Kind: msgbase.Echo, DupeCheck: DupeMove, DupeHistory: 14,
+		Links: addrs("2:5083/444", "1:229/426", "1:229/100", "2:5083/85.1")})
+	e.ts.areaIDs = nil
+	if err := e.ts.syncAreas(); err != nil {
+		t.Fatal(err)
+	}
+
+	// From zone 1. Its SEEN-BY happens to contain 5083/444 (a zone 1 node
+	// with the same net/node as our uplink): that must not stop delivery.
+	e.packet(e.cfg.SecureInbound, "1:229/426", "z1",
+		pm{area: "FIDO.INTL", from: "A", to: "All", subj: "s", text: echoText("1:229/426 1", "hi", "229/426 5083/444", "229/426")})
+	st := e.run()
+	if st.Forwarded != 3 {
+		t.Fatalf("forwarded %d, want 3 (444, 85.1 and 1:229/100)", st.Forwarded)
+	}
+	up, _ := e.outbound(addr("2:5083/444"))
+	if len(up) != 1 {
+		t.Fatal("zone 1 SEEN-BY entry 5083/444 stopped delivery to 2:5083/444")
+	}
+	sb := seenOf(t, up[0].msg)
+	if sb["229/426"] || !sb["5083/85"] || !sb["5083/444"] || len(sb) != 2 {
+		t.Errorf("SEEN-BY into zone 2: %v (zone 1 entries must be gone)", sb)
+	}
+	_, text, _ := up[0].msg.SplitArea()
+	if p := msgtext.Parse(text).Path(); len(p) != 2 || p[0].String() != "229/426" {
+		t.Errorf("PATH must be kept: %v", p)
+	}
+	// The other zone 1 link gets the full SEEN-BY (same zone as the source).
+	z1, _ := e.outbound(addr("1:229/100"))
+	if len(z1) != 1 || !seenOf(t, z1[0].msg)["229/426"] || !seenOf(t, z1[0].msg)["229/100"] {
+		t.Errorf("zone 1 copy: %v", z1)
+	}
+
+	// From zone 2 out to zone 1: SEEN-BY is kept.
+	e.packet(e.cfg.SecureInbound, "2:5083/444", "pw444",
+		pm{area: "FIDO.INTL", from: "A", to: "All", subj: "s", text: echoText("2:5083/444 2", "hi", "5020/1042 5083/444", "5083/444")})
+	e.run()
+	out, _ := e.outbound(addr("1:229/426"))
+	if len(out) != 1 || !seenOf(t, out[0].msg)["5020/1042"] || !seenOf(t, out[0].msg)["229/426"] {
+		t.Errorf("leaving zone 2: %+v", out)
+	}
+}
+
+func TestZoneGatingKeep(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		keepAll bool
+		keep    []msgtext.Node2D
+		want    []string // zone 1 entries expected in the copy for 2:5083/444
+	}{
+		{"strip", false, nil, nil},
+		{"keep list", false, []msgtext.Node2D{{Net: 229, Node: 0}}, []string{"229/0"}},
+		{"keep all", true, nil, []string{"229/0", "229/426"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, "pw444")
+			e.ts.cfg.Links = append(e.ts.cfg.Links, Link{Addr: addr("1:229/426"), Password: "z1", EchoFlavor: bso.Normal, NetFlavor: bso.Normal})
+			e.ts.cfg.Areas = append(e.ts.cfg.Areas, Area{Tag: "fido.intl", Kind: msgbase.Echo, DupeCheck: DupeMove, DupeHistory: 14,
+				Links: addrs("2:5083/444", "1:229/426"), SeenByKeepAll: tc.keepAll, SeenByKeep: tc.keep})
+			e.ts.areaIDs = nil
+			e.ts.syncAreas()
+			e.packet(e.cfg.SecureInbound, "1:229/426", "z1",
+				pm{area: "FIDO.INTL", from: "A", to: "All", subj: "s", text: echoText("1:229/426 1", "hi", "229/0 426", "229/426")})
+			e.run()
+			up, _ := e.outbound(addr("2:5083/444"))
+			if len(up) != 1 {
+				t.Fatal("not delivered")
+			}
+			sb := seenOf(t, up[0].msg)
+			var z1 []string
+			for k := range sb {
+				if strings.HasPrefix(k, "229/") {
+					z1 = append(z1, k)
+				}
+			}
+			sort.Strings(z1)
+			if strings.Join(z1, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("zone 1 SEEN-BY kept: %v, want %v", z1, tc.want)
+			}
+		})
 	}
 }

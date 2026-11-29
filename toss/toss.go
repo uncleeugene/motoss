@@ -495,21 +495,34 @@ func (t *Tosser) carbonCopy(b msgbase.Base, msg *msgbase.Message) error {
 }
 
 // forwardEcho sends a copy of an echomail message to every link of the
-// area except the one it came from and the nodes in its SEEN-BY. The copies
-// get this system and the new recipients added to SEEN-BY, and this system
-// added to PATH. source is nil for messages written here.
+// area except the one it came from and the nodes that have it already
+// (SEEN-BY). The copies get this system and their recipients added to
+// SEEN-BY, and this system added to PATH. source is nil for messages
+// written here.
+//
+// Zone gating, as in hpt: the recipients are split by whether they are in
+// the zone the message came from. When it came from another zone than
+// the area's address, the copy for the recipients outside that zone loses
+// the other zone's SEEN-BY (but for the area's SeenByKeep entries), since
+// those 2D addresses mean nothing here and could even match local nodes.
+// Unlike hpt, those recipients are also checked against the stripped
+// SEEN-BY, so such a collision cannot stop the message.
 func (t *Tosser) forwardEcho(area *Area, text []byte, m *pkt.Message, source *ftn.Addr, out *outbox, st *Stats) {
 	our := area.AKA
 	if our.Zone == 0 {
 		our = t.cfg.main()
 	}
-	tx := msgtext.Parse(text)
-	seen := tx.SeenBy()
-	inSeen := map[msgtext.Node2D]bool{}
-	for _, n := range seen {
-		inSeen[n] = true
+	srcZone := our.Zone
+	if source != nil {
+		srcZone = source.Zone
 	}
-	var targets []*Link
+	seen := msgtext.Parse(text).SeenBy()
+	gated := seen
+	if our.Zone != srcZone && !area.SeenByKeepAll {
+		gated = keepOnly(seen, area.SeenByKeep)
+	}
+
+	var sameZone, otherZone []*Link
 	for _, la := range area.Links {
 		if source != nil && la.Is4D(*source) {
 			continue
@@ -519,9 +532,40 @@ func (t *Tosser) forwardEcho(area *Area, text []byte, m *pkt.Message, source *ft
 			st.Warnings = append(st.Warnings, fmt.Sprintf("%s: subscriber %s is not a link", area.Tag, la))
 			continue
 		}
-		// Nodes in SEEN-BY have the message already. Points never appear in
-		// SEEN-BY, so they are only skipped as the source.
-		if la.Point == 0 && inSeen[msgtext.Node2D{Net: la.Net, Node: la.Node}] {
+		if la.Zone == srcZone {
+			sameZone = append(sameZone, l)
+		} else {
+			otherZone = append(otherZone, l)
+		}
+	}
+	t.sendEcho(area, text, m, our, seen, sameZone, out, st)
+	t.sendEcho(area, text, m, our, gated, otherZone, out, st)
+}
+
+// keepOnly returns the SEEN-BY entries that are in keep.
+func keepOnly(seen, keep []msgtext.Node2D) []msgtext.Node2D {
+	var out []msgtext.Node2D
+	for _, n := range seen {
+		for _, k := range keep {
+			if n == k {
+				out = append(out, n)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// sendEcho queues a copy with SEEN-BY based on seen for the links that do
+// not appear in it. Points never appear in SEEN-BY, so they always get it.
+func (t *Tosser) sendEcho(area *Area, text []byte, m *pkt.Message, our ftn.Addr, seen []msgtext.Node2D, links []*Link, out *outbox, st *Stats) {
+	inSeen := map[msgtext.Node2D]bool{}
+	for _, n := range seen {
+		inSeen[n] = true
+	}
+	var targets []*Link
+	for _, l := range links {
+		if l.Addr.Point == 0 && inSeen[msgtext.Node2D{Net: l.Addr.Net, Node: l.Addr.Node}] {
 			continue
 		}
 		targets = append(targets, l)
@@ -530,12 +574,13 @@ func (t *Tosser) forwardEcho(area *Area, text []byte, m *pkt.Message, source *ft
 		return
 	}
 	our2D := msgtext.Node2D{Net: our.Net, Node: our.Node}
-	newSeen := append(seen, our2D)
+	newSeen := append(append([]msgtext.Node2D(nil), seen...), our2D)
 	for _, l := range targets {
 		if l.Addr.Point == 0 {
 			newSeen = append(newSeen, msgtext.Node2D{Net: l.Addr.Net, Node: l.Addr.Node})
 		}
 	}
+	tx := msgtext.Parse(text)
 	tx.SetSeenBy(newSeen, msgtext.DefaultLineWidth)
 	tx.AddPath(our2D, msgtext.DefaultLineWidth)
 	full := append([]byte("AREA:"+strings.ToUpper(area.Tag)+"\r"), tx.Bytes()...)

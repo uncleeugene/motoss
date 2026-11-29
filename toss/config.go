@@ -11,6 +11,7 @@ import (
 	"uncleeugene.kz/motoss/bso"
 	"uncleeugene.kz/motoss/ftn"
 	"uncleeugene.kz/motoss/msgbase"
+	"uncleeugene.kz/motoss/msgtext"
 )
 
 // DupeAction is what happens to a duplicate.
@@ -115,6 +116,12 @@ type Area struct {
 	// Passthrough areas are forwarded to their links and checked for
 	// duplicates but not stored (hpt: "passthrough" instead of a path).
 	Passthrough bool
+	// Zone gating: echomail that enters this system's zone from another one
+	// loses the SEEN-BY of the other zone before it goes to links here,
+	// except the entries in SeenByKeep (hpt -sbkeep). SeenByKeepAll turns
+	// that off (hpt -sbkeepall).
+	SeenByKeepAll bool
+	SeenByKeep    []msgtext.Node2D
 }
 
 // Route sends netmail for addresses matching one of Patterns via a link.

@@ -151,6 +151,15 @@ area_defaults:
   # The address used in the area: in SEEN-BY and PATH, and for messages
   # written here. Default: the main address.
   aka: 2:5083/85
+  # Zone gating. SEEN-BY lines carry only net/node, so the SEEN-BY of
+  # another zone means nothing here and can even match local nodes. When
+  # echomail enters this area's zone from another zone, the copy for links
+  # outside the zone it came from loses the other zone's SEEN-BY, except
+  # the net/node entries listed in seen_by_keep (hpt: -sbkeep). Set
+  # seen_by_keep_all to true to never strip (hpt: -sbkeepall).
+  # Defaults: false and none.
+  seen_by_keep_all: false
+  seen_by_keep: []
 
 # -----------------------------------------------------------------------------
 # Links
@@ -181,6 +190,11 @@ links:
     name: Andrey Kislov
     password: secret1
     autocreate: true
+
+  # A link in another zone (see the FIDO.INTERNATIONAL area).
+  - address: 1:229/426
+    name: Overseas link
+    password: zone1pw
 
   # A point of this node: mail waits until it calls (hold).
   - address: 2:5083/85.1
@@ -224,6 +238,17 @@ areas:
     passthrough: true
     links:
       - 2:5083/444
+      - 2:5083/85.1
+
+  # An area shared with a link in another zone (zone 1). Echomail from it
+  # reaches the links here without zone 1's SEEN-BY, except 229/0 kept for
+  # that zone's own gate.
+  - tag: FIDO.INTERNATIONAL
+    seen_by_keep:
+      - 229/0
+    links:
+      - 2:5083/444
+      - 1:229/426
       - 2:5083/85.1
 
   # A local area: never exported, for notes or the carbon copies. "type"

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -428,7 +429,22 @@ func (im *importer) areaOptions(where string, t []string, links *[]string) confi
 			a.PurgeDays, _ = strconv.Atoi(next(&i))
 		case "-$m":
 			a.MaxMessages, _ = strconv.Atoi(next(&i))
+		case "-sbkeepall":
+			a.SeenByKeepAll = ptr(true)
+		case "-nosbkeepall":
+			a.SeenByKeepAll = ptr(false)
 		default:
+			if strings.HasPrefix(strings.ToLower(tok), "-sbkeep(") {
+				// -sbkeep(5020/1042 5030/49): the list may span tokens.
+				list := tok[len("-sbkeep("):]
+				for !strings.HasSuffix(list, ")") && i+1 < len(t) {
+					list += " " + next(&i)
+				}
+				for _, n := range strings.FieldsFunc(strings.TrimSuffix(list, ")"), func(r rune) bool { return r == ' ' || r == ',' }) {
+					a.SeenByKeep = append(a.SeenByKeep, n)
+				}
+				continue
+			}
 			if strings.HasPrefix(tok, "-") {
 				if links != nil && len(*links) > 0 && (tok == "-r" || tok == "-w" || tok == "-mn" || tok == "-def") {
 					im.note("%s: link option %s is not supported", where, tok)
@@ -512,10 +528,18 @@ func (im *importer) finish() {
 	}
 
 	// The most common group, dupe check and history become area defaults.
-	common := func(get func(config.AreaConfig) string) string {
+	// Only areas that set a value vote. The group becomes a default only if
+	// every area has one: an area without a group is open to all links,
+	// and a default would restrict it.
+	common := func(get func(config.AreaConfig) string) (string, bool) {
 		count := map[string]int{}
+		all := true
 		for _, a := range im.areas {
-			count[get(a)]++
+			if v := get(a); v != "" && v != "0" {
+				count[v]++
+			} else {
+				all = false
+			}
 		}
 		best, n := "", 0
 		for v, k := range count {
@@ -523,12 +547,14 @@ func (im *importer) finish() {
 				best, n = v, k
 			}
 		}
-		return best
+		return best, all
 	}
-	c.AreaDefaults.Group = common(func(a config.AreaConfig) string { return a.Group })
-	c.AreaDefaults.DupeCheck = common(func(a config.AreaConfig) string { return a.DupeCheck })
-	dh, _ := strconv.Atoi(common(func(a config.AreaConfig) string { return strconv.Itoa(a.DupeHistory) }))
-	c.AreaDefaults.DupeHistory = dh
+	if g, all := common(func(a config.AreaConfig) string { return a.Group }); all {
+		c.AreaDefaults.Group = g
+	}
+	c.AreaDefaults.DupeCheck, _ = common(func(a config.AreaConfig) string { return a.DupeCheck })
+	dh, _ := common(func(a config.AreaConfig) string { return strconv.Itoa(a.DupeHistory) })
+	c.AreaDefaults.DupeHistory, _ = strconv.Atoi(dh)
 	c.AreaDefaults.Charset = im.opts.Charset
 	for _, a := range im.areas {
 		if a.Group == c.AreaDefaults.Group {
@@ -589,7 +615,7 @@ func diffLink(s, d config.LinkSettings) config.LinkSettings {
 	if eqBool(s.AutoCreate, d.AutoCreate) {
 		s.AutoCreate = nil
 	}
-	if s.AutoCreateArea != nil && d.AutoCreateArea != nil && *s.AutoCreateArea == *d.AutoCreateArea {
+	if s.AutoCreateArea != nil && d.AutoCreateArea != nil && reflect.DeepEqual(*s.AutoCreateArea, *d.AutoCreateArea) {
 		s.AutoCreateArea = nil
 	}
 	if strings.Join(s.Groups, ",") == strings.Join(d.Groups, ",") {

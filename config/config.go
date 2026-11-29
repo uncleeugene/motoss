@@ -14,6 +14,7 @@ import (
 	"uncleeugene.kz/motoss/bso"
 	"uncleeugene.kz/motoss/ftn"
 	"uncleeugene.kz/motoss/msgbase"
+	"uncleeugene.kz/motoss/msgtext"
 	"uncleeugene.kz/motoss/toss"
 )
 
@@ -106,6 +107,9 @@ type AreaSettings struct {
 	PurgeDays   int    `yaml:"purge_days,omitempty"`
 	MaxMessages int    `yaml:"max_messages,omitempty"`
 	AKA         string `yaml:"aka,omitempty"`
+	// Zone gating (see the example configuration).
+	SeenByKeepAll *bool    `yaml:"seen_by_keep_all,omitempty"`
+	SeenByKeep    []string `yaml:"seen_by_keep,omitempty"`
 }
 
 type AreaConfig struct {
@@ -314,6 +318,15 @@ func (c *Config) area(what string, a AreaConfig, fail func(string, ...any)) toss
 		}
 		ta.AKA = a
 	}
+	ta.SeenByKeepAll = s.SeenByKeepAll != nil && *s.SeenByKeepAll
+	for _, k := range s.SeenByKeep {
+		n, bad := msgtext.ParseNodes([]byte(k))
+		if bad > 0 || len(n) != 1 {
+			fail("%s.seen_by_keep: %q is not a net/node address", what, k)
+			continue
+		}
+		ta.SeenByKeep = append(ta.SeenByKeep, n[0])
+	}
 	return ta
 }
 
@@ -363,6 +376,12 @@ func mergeArea(s, d AreaSettings) AreaSettings {
 	}
 	if s.AKA == "" {
 		s.AKA = d.AKA
+	}
+	if s.SeenByKeepAll == nil {
+		s.SeenByKeepAll = d.SeenByKeepAll
+	}
+	if s.SeenByKeep == nil {
+		s.SeenByKeep = d.SeenByKeep
 	}
 	return s
 }
