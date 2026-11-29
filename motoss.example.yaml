@@ -8,7 +8,20 @@
 #     motoss import-hpt --charset CP866 -o motoss.yaml /etc/ftn/husky.cfg
 #
 # Check a configuration with:  motoss check -c motoss.yaml
-# Toss mail with:              motoss toss  -c motoss.yaml
+# Process mail with:           motoss -c motoss.yaml toss scan
+#
+# Mail is processed in steps, each a command, and further steps given after
+# the first run in that order in the same run:
+#
+#     toss   toss the inbound: store, forward and route mail, answer areafix
+#     scan   export messages written locally (editors, areafix replies)
+#     pack   move packets waiting in temp_outbound into the outbound
+#     purge  remove old messages by purge_days and max_messages
+#
+# Every run ends with a pack. Areafix replies are written by toss and sent
+# by scan, so after a mailer session run "toss scan"; after writing mail in
+# an editor, "scan"; once a day or so, "purge". Only one run works at a
+# time: another waits for it (up to --wait, 10 minutes by default).
 #
 # FTN addresses are written zone:net/node or zone:net/node.point
 # ("2:5083/85", "2:5083/85.1"). Area tags are case-insensitive.

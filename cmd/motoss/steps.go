@@ -1,0 +1,217 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/urfave/cli/v2"
+
+	"uncleeugene.kz/motoss/config"
+	"uncleeugene.kz/motoss/msgbase/sqlitebase"
+	"uncleeugene.kz/motoss/toss"
+)
+
+// A step is one stage of mail processing. Steps are commands of their
+// own, and further step names after one run in the order given:
+// "motoss toss scan" tosses the inbound, then exports local messages.
+type step struct {
+	name  string
+	usage string
+	run   func(t *toss.Tosser, st *toss.Stats) error
+	// report logs what the step did.
+	report func(l *log.Logger, st *toss.Stats, took time.Duration)
+}
+
+var steps = []step{
+	{
+		name:  "toss",
+		usage: "toss the inbound: store, forward and route mail, answer areafix",
+		run: func(t *toss.Tosser, st *toss.Stats) error {
+			if err := t.ExpireDupes(); err != nil {
+				return err
+			}
+			return t.TossInbound(st)
+		},
+		report: func(l *log.Logger, st *toss.Stats, took time.Duration) {
+			l.Printf("toss: %d packets: %d echomail, %d netmail; stored %d, passthrough %d, dupes %d, bad %d; forwarded %d, routed %d, areafix %d (%s)",
+				st.Packets, st.Echomail, st.Netmail, st.Stored, st.Passthrough, st.Dupes, st.Bad, st.Forwarded, st.Routed, st.Areafix, took)
+		},
+	},
+	{
+		name:  "scan",
+		usage: "export messages written locally (by editors and areafix) to links",
+		run:   func(t *toss.Tosser, st *toss.Stats) error { return t.Export(st) },
+		report: func(l *log.Logger, st *toss.Stats, took time.Duration) {
+			l.Printf("scan: exported %d messages; %d echomail copies, %d netmail routed (%s)", st.Exported, st.Forwarded, st.Routed, took)
+		},
+	},
+	{
+		name:  "pack",
+		usage: "move packets waiting in the temporary outbound into the outbound",
+		run:   func(t *toss.Tosser, st *toss.Stats) error { return t.Pack(st) },
+		// Pack has nothing to count; busy links are reported below.
+		report: func(*log.Logger, *toss.Stats, time.Duration) {},
+	},
+	{
+		name:  "purge",
+		usage: "remove old messages by the areas' purge_days and max_messages",
+		run:   func(t *toss.Tosser, st *toss.Stats) error { return t.Purge(st) },
+		report: func(l *log.Logger, st *toss.Stats, took time.Duration) {
+			l.Printf("purge: removed %d messages (%s)", st.Purged, took)
+		},
+	},
+}
+
+func findStep(name string) *step {
+	for i := range steps {
+		if steps[i].name == strings.ToLower(name) {
+			return &steps[i]
+		}
+	}
+	return nil
+}
+
+func stepNames() string {
+	names := make([]string, len(steps))
+	for i, s := range steps {
+		names[i] = s.name
+	}
+	return strings.Join(names, ", ")
+}
+
+// stepCommands makes a command of each step.
+func stepCommands() []*cli.Command {
+	var cmds []*cli.Command
+	for _, s := range steps {
+		cmds = append(cmds, &cli.Command{
+			Name:      s.name,
+			Usage:     s.usage,
+			ArgsUsage: "[more steps: " + stepNames() + "]",
+			Description: "Further steps given after the command run in order, in one run: \"motoss toss scan\".\n" +
+				"Every run ends by packing the outbound. Flags go before the further steps.",
+			Flags: []cli.Flag{configFlag(), waitFlag()},
+			Action: func(c *cli.Context) error {
+				names := append([]string{c.Command.Name}, c.Args().Slice()...)
+				return runSteps(configPath(c), names, c.Duration("wait"), c.App.Writer)
+			},
+		})
+	}
+	return cmds
+}
+
+func waitFlag() cli.Flag {
+	return &cli.DurationFlag{Name: "wait", Aliases: []string{"w"}, Value: 10 * time.Minute,
+		Usage: "how long to wait for another motoss run to finish"}
+}
+
+// runSteps runs the named steps in order, then packs the outbound unless
+// the last step did.
+func runSteps(path string, names []string, wait time.Duration, out io.Writer) error {
+	var todo []*step
+	for _, n := range names {
+		s := findStep(n)
+		if s == nil && strings.HasPrefix(n, "-") {
+			return fmt.Errorf("flag %s comes after the steps; give flags first: \"motoss toss %s ... scan\"", n, n)
+		}
+		if s == nil {
+			return fmt.Errorf("unknown step %q; steps are %s", n, stepNames())
+		}
+		todo = append(todo, s)
+	}
+	if len(todo) == 0 {
+		return fmt.Errorf("no steps given; steps are %s", stepNames())
+	}
+	if todo[len(todo)-1].name != "pack" {
+		todo = append(todo, findStep("pack"))
+	}
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	tc, _ := cfg.Toss()
+	tc.ProductName = "motoss " + Version
+
+	logw := io.Writer(out)
+	if cfg.Paths.LogFile != "" {
+		if err := os.MkdirAll(filepath.Dir(cfg.Paths.LogFile), 0o755); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(cfg.Paths.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		logw = io.MultiWriter(out, f)
+	}
+	logger := log.New(logw, "", log.LstdFlags)
+
+	if err := os.MkdirAll(filepath.Dir(cfg.Paths.MessageBase), 0o755); err != nil {
+		return err
+	}
+	lock, err := acquireLock(cfg.Paths.MessageBase+".lock", wait, func(holder string) {
+		logger.Printf("another motoss run%s is working; waiting up to %s", holder, wait)
+	})
+	if err != nil {
+		logger.Print(err)
+		return err
+	}
+	defer lock.release()
+
+	base, err := sqlitebase.Open(cfg.Paths.MessageBase, sqlitebase.Options{
+		Create: true, SystemAddress: cfg.System.Addresses[0], CreatedBy: "motoss " + Version,
+	})
+	if err != nil {
+		return err
+	}
+	defer base.Close()
+
+	t, err := toss.New(tc, base)
+	if err != nil {
+		return err
+	}
+	t.Log = logger
+	// Areafix subscriptions and areas created from echomail are saved in
+	// the configuration file, keeping its comments.
+	t.OnChange = func(changes []toss.Change) error {
+		return config.Apply(path, cfg.EditsFor(changes))
+	}
+
+	// After a failed step only the final pack runs, so mail the run has
+	// already queued is not held back by the failure.
+	var failed error
+	for i, s := range todo {
+		if failed != nil && !(i == len(todo)-1 && s.name == "pack") {
+			continue
+		}
+		st := &toss.Stats{}
+		start := time.Now()
+		err := s.run(t, st)
+		s.report(logger, st, time.Since(start).Round(time.Millisecond))
+		for _, r := range st.Rejected {
+			logger.Printf("set aside: %s", r)
+		}
+		for _, a := range st.AutoCreated {
+			logger.Printf("area %s was created and added to %s", a, path)
+		}
+		for _, w := range st.Waiting {
+			logger.Printf("%s is busy; its mail waits for the next run", w)
+		}
+		for _, w := range st.Warnings {
+			logger.Printf("warning: %s", w)
+		}
+		if err != nil {
+			err = fmt.Errorf("%s: %w", s.name, err)
+			logger.Print(err)
+			if failed == nil {
+				failed = err
+			}
+		}
+	}
+	return failed
+}

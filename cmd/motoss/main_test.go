@@ -1,0 +1,158 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// setup writes a configuration whose paths are all under a temporary
+// directory and returns its path and the directory.
+func setup(t *testing.T) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := strings.ReplaceAll(`
+system:
+  name: Test Station
+  addresses: ["2:5083/85"]
+paths:
+  secure_inbound: DIR/in
+  insecure_inbound: DIR/in/unprotected
+  temp_inbound: DIR/in/temp
+  outbound: DIR/out/outbound
+  temp_outbound: DIR/out/temp
+  message_base: DIR/msgbase.sqlite
+special_areas: {netmail: NETMAIL, bad: BAD, dupe: DUPE}
+links:
+  - address: 2:5083/444
+    password: secret
+areas:
+  - tag: RU.HOME
+    links: [2:5083/444]
+`, "DIR", dir)
+	path := filepath.Join(dir, "motoss.yaml")
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path, dir
+}
+
+func run(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	app := newApp()
+	var out bytes.Buffer
+	app.Writer, app.ErrWriter = &out, &out
+	err := app.Run(append([]string{"motoss"}, args...))
+	return out.String(), err
+}
+
+// stepLines returns the step names in the order their summary lines were
+// logged.
+func stepLines(out string) []string {
+	var got []string
+	for _, l := range strings.Split(out, "\n") {
+		for _, s := range []string{"toss:", "scan:", "purge:"} {
+			if strings.Contains(l, " "+s+" ") {
+				got = append(got, strings.TrimSuffix(s, ":"))
+			}
+		}
+	}
+	return got
+}
+
+func TestStepsRunInGivenOrder(t *testing.T) {
+	cfg, _ := setup(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"toss", "-c", cfg}, "toss"},
+		{[]string{"toss", "-c", cfg, "scan"}, "toss scan"},
+		{[]string{"scan", "-c", cfg, "purge", "toss"}, "scan purge toss"},
+		{[]string{"-c", cfg, "purge", "SCAN"}, "purge scan"}, // -c given to motoss itself
+		{[]string{"pack", "-c", cfg}, ""},
+	} {
+		out, err := run(t, tc.args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", tc.args, err, out)
+		}
+		if got := strings.Join(stepLines(out), " "); got != tc.want {
+			t.Errorf("%v ran %q, want %q\n%s", tc.args, got, tc.want, out)
+		}
+	}
+}
+
+func TestUnknownStepRunsNothing(t *testing.T) {
+	cfg, dir := setup(t)
+	_, err := run(t, "toss", "-c", cfg, "scna")
+	if err == nil || !strings.Contains(err.Error(), `unknown step "scna"`) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := run(t, "toss", "scan", "-c", cfg); err == nil || !strings.Contains(err.Error(), "give flags first") {
+		t.Errorf("a flag after the steps: err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "msgbase.sqlite")); !os.IsNotExist(err) {
+		t.Errorf("the message base was opened before the steps were checked")
+	}
+}
+
+func TestEveryRunEndsWithPack(t *testing.T) {
+	cfg, dir := setup(t)
+	temp := filepath.Join(dir, "out", "temp")
+	if err := os.MkdirAll(temp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A packet a previous run left for a link that was busy.
+	queued := filepath.Join(temp, "2.5083.444.0_e_normal_0123456789abcdef.pkt")
+	if err := os.WriteFile(queued, make([]byte, 60), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, "purge", "-c", cfg); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := os.Stat(queued); !os.IsNotExist(err) {
+		t.Errorf("the queued packet was not packed: %v", err)
+	}
+	flo, err := filepath.Glob(filepath.Join(dir, "out", "outbound", "*.flo"))
+	if err != nil || len(flo) != 1 {
+		t.Errorf("flow files: %v, %v", flo, err)
+	}
+}
+
+func TestSecondRunWaitsForTheFirst(t *testing.T) {
+	cfg, dir := setup(t)
+	lockPath := filepath.Join(dir, "msgbase.sqlite.lock")
+	held, err := acquireLock(lockPath, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Gives up when the first run does not finish in time.
+	out, err := run(t, "toss", "-c", cfg, "--wait", "300ms")
+	if err == nil || !strings.Contains(err.Error(), "another motoss run (pid ") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+
+	// Goes ahead once it does.
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		held.release()
+	}()
+	out, err = run(t, "toss", "-c", cfg, "--wait", "10s")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "is working; waiting up to 10s") || !strings.Contains(out, " toss: ") {
+		t.Errorf("output:\n%s", out)
+	}
+
+	// And releases the lock when done.
+	again, err := acquireLock(lockPath, 0, nil)
+	if err != nil {
+		t.Fatalf("the lock was kept: %v", err)
+	}
+	again.release()
+}
