@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -171,6 +172,11 @@ func runSteps(path string, names []string, wait time.Duration, out io.Writer) er
 		for _, w := range st.Warnings {
 			logger.Printf("warning: %s", w)
 		}
+		if !st.Empty() && cfg.Paths.StatsFile != "" {
+			if err := writeStats(cfg.Paths.StatsFile, s.name, start, st); err != nil {
+				logger.Printf("warning: statistics not written: %v", err)
+			}
+		}
 		if err != nil {
 			err = fmt.Errorf("%s: %w", s.name, err)
 			logger.Print(err)
@@ -247,4 +253,33 @@ func startRun(path string, wait time.Duration, out io.Writer) (_ *run, err error
 	}
 	r.closers = append(r.closers, func() { r.base.Close() })
 	return r, nil
+}
+
+// statsRecord is one line of the statistics file.
+type statsRecord struct {
+	Time    string `json:"time"`
+	Step    string `json:"step"`
+	Version string `json:"version"`
+	*toss.Stats
+}
+
+// writeStats appends what a step did to the statistics file, as one line
+// of JSON.
+func writeStats(path, step string, at time.Time, st *toss.Stats) error {
+	line, err := json.Marshal(statsRecord{Time: at.Format(time.RFC3339), Step: step, Version: Version, Stats: st})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

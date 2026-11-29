@@ -54,6 +54,9 @@ type Config struct {
 	PacketSize int64
 	// ProductName goes into tearlines and Via lines ("motoss 0.1").
 	ProductName string
+	// SystemName goes into the origin line of posted messages; Sysop is
+	// their default author.
+	SystemName, Sysop string
 
 	Areafix AreafixConfig
 }

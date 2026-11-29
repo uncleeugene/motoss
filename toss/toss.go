@@ -19,30 +19,86 @@ import (
 	"github.com/uncleeugene/motoss/pkt"
 )
 
-// Stats counts what a run did.
+// Stats counts what a run did. The JSON form is what the statistics file
+// records (see cmd/motoss).
 type Stats struct {
-	Packets  int // packets tossed
-	Echomail int
-	Netmail  int
-	Stored   int // messages stored in the base
+	Packets  int   `json:"packets,omitempty"` // packets tossed
+	Bundles  int   `json:"bundles,omitempty"` // bundles unpacked
+	BytesIn  int64 `json:"bytes_in,omitempty"`
+	Echomail int   `json:"echomail,omitempty"`
+	Netmail  int   `json:"netmail,omitempty"`
+	Stored   int   `json:"stored,omitempty"` // messages stored in the base
 	// Passthrough counts echomail forwarded without being stored.
-	Passthrough int
-	Dupes       int
-	Bad         int // messages put in the bad area (or dropped without one)
-	Forwarded   int // echomail copies sent to links
-	Routed      int // netmail sent on to other systems
-	Exported    int // local messages exported
-	Purged      int // old messages removed
-	Areafix     int // areafix requests processed
+	Passthrough int `json:"passthrough,omitempty"`
+	Dupes       int `json:"dupes,omitempty"`
+	Bad         int `json:"bad,omitempty"`       // messages put in the bad area (or dropped without one)
+	Forwarded   int `json:"forwarded,omitempty"` // echomail copies sent to links
+	Routed      int `json:"routed,omitempty"`    // netmail sent on to other systems
+	Exported    int `json:"exported,omitempty"`  // local messages exported
+	Purged      int `json:"purged,omitempty"`    // old messages removed
+	Areafix     int `json:"areafix,omitempty"`   // areafix requests processed
+	// Areas counts per echo area, by tag as configured.
+	Areas map[string]*AreaStats `json:"areas,omitempty"`
+	// Links counts per system the mail came from or went to, by address.
+	Links map[string]*LinkStats `json:"links,omitempty"`
 	// Rejected lists packets set aside (renamed .bad or .sec), with why.
-	Rejected []string
+	Rejected []string `json:"-"`
 	// AutoCreated lists the areas created from incoming echomail; the
 	// configuration should be updated to keep them.
-	AutoCreated []string
+	AutoCreated []string `json:"-"`
 	// Waiting lists links whose outbound was busy; their mail stays in
 	// the temporary outbound for the next run.
-	Waiting  []string
-	Warnings []string
+	Waiting  []string `json:"-"`
+	Warnings []string `json:"-"`
+}
+
+// AreaStats counts what happened in one echo area.
+type AreaStats struct {
+	Received  int `json:"received,omitempty"`  // echomail from links, dupes not counted
+	Dupes     int `json:"dupes,omitempty"`     // duplicates from links
+	Local     int `json:"local,omitempty"`     // messages written here and sent
+	Forwarded int `json:"forwarded,omitempty"` // copies sent to links
+}
+
+// LinkStats counts the traffic with one system.
+type LinkStats struct {
+	PacketsIn   int   `json:"packets_in,omitempty"`
+	BytesIn     int64 `json:"bytes_in,omitempty"`
+	MessagesIn  int   `json:"messages_in,omitempty"`
+	MessagesOut int   `json:"messages_out,omitempty"` // echomail copies and netmail sent to it
+	PacketsOut  int   `json:"packets_out,omitempty"`  // packets packed into its outbound
+}
+
+func (st *Stats) area(tag string) *AreaStats {
+	if st.Areas == nil {
+		st.Areas = map[string]*AreaStats{}
+	}
+	a := st.Areas[tag]
+	if a == nil {
+		a = &AreaStats{}
+		st.Areas[tag] = a
+	}
+	return a
+}
+
+func (st *Stats) link(addr ftn.Addr) *LinkStats {
+	if st.Links == nil {
+		st.Links = map[string]*LinkStats{}
+	}
+	k := addr.String()
+	l := st.Links[k]
+	if l == nil {
+		l = &LinkStats{}
+		st.Links[k] = l
+	}
+	return l
+}
+
+// Empty reports whether nothing was counted.
+func (st *Stats) Empty() bool {
+	return st.Packets == 0 && st.Bundles == 0 && st.Echomail == 0 && st.Netmail == 0 && st.Bad == 0 &&
+		st.Forwarded == 0 && st.Routed == 0 && st.Exported == 0 && st.Purged == 0 && st.Areafix == 0 &&
+		len(st.Areas) == 0 && len(st.Links) == 0
 }
 
 // Tosser processes mail between the inbound, the message base and the
@@ -281,6 +337,7 @@ func (t *Tosser) tossBundle(path, temp string, secure bool, st *Stats) error {
 	if err := os.Remove(path); err != nil {
 		return err
 	}
+	st.Bundles++
 	for _, p := range res.Packets {
 		if err := t.TossPacket(p, secure, st); err != nil {
 			return err
@@ -306,6 +363,10 @@ func (t *Tosser) TossPacket(path string, secure bool, st *Stats) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
+	}
+	var size int64
+	if fi, err := f.Stat(); err == nil {
+		size = fi.Size()
 	}
 	r, err := pkt.NewReader(f)
 	if err != nil {
@@ -365,6 +426,11 @@ func (t *Tosser) TossPacket(path string, secure bool, st *Stats) error {
 		return err
 	}
 	st.Packets++
+	st.BytesIn += size
+	ls := st.link(h.Orig())
+	ls.PacketsIn++
+	ls.BytesIn += size
+	ls.MessagesIn += len(msgs)
 	return os.Remove(path)
 }
 
@@ -423,6 +489,7 @@ func (t *Tosser) echomail(b msgbase.Base, m *pkt.Message, conv *msgbase.Packed, 
 			}
 			if dupe {
 				st.Dupes++
+				st.area(area.Tag).Dupes++
 				if area.DupeCheck == DupeMove && t.cfg.DupeArea != "" {
 					msg.AreaID, msg.OrigArea, msg.Reason = t.areaIDs[strings.ToUpper(t.cfg.DupeArea)], area.Tag, "duplicate of "+id
 					return b.Add(msg)
@@ -431,6 +498,7 @@ func (t *Tosser) echomail(b msgbase.Base, m *pkt.Message, conv *msgbase.Packed, 
 			}
 		}
 	}
+	st.area(area.Tag).Received++
 	if area.Passthrough {
 		st.Passthrough++
 	} else {
@@ -592,6 +660,8 @@ func (t *Tosser) sendEcho(area *Area, text []byte, m *pkt.Message, our ftn.Addr,
 			DateTime: m.DateTime, To: m.To, From: m.From, Subject: m.Subject, Text: full,
 		})
 		st.Forwarded++
+		st.area(area.Tag).Forwarded++
+		st.link(l.Addr).MessagesOut++
 	}
 }
 
@@ -636,6 +706,7 @@ func (t *Tosser) netmail(b msgbase.Base, m *pkt.Message, msg *msgbase.Message, l
 	fwd.Text = tx.Bytes()
 	out.add(via, "n", flavor, &fwd)
 	st.Routed++
+	st.link(via.Addr).MessagesOut++
 	return nil
 }
 
@@ -665,6 +736,7 @@ func (t *Tosser) Export(st *Stats) error {
 		case msgbase.Echo:
 			if area := t.cfg.area(ba.Tag); area != nil {
 				t.forwardEcho(area, m.Text, msgbase.ToPacked(m, "", 0, 0, 0, 0), nil, out, st)
+				st.area(area.Tag).Local++
 			}
 		case msgbase.Netmail:
 			dest, err := ftn.ParseAddr(m.DestAddr)
@@ -686,6 +758,7 @@ func (t *Tosser) Export(st *Stats) error {
 			tx.AddVia(t.viaLine(t.cfg.ourAKA(via)))
 			pm.Text = tx.Bytes()
 			out.add(via, "n", flavor, pm)
+			st.link(via.Addr).MessagesOut++
 		}
 		done = append(done, m.ID)
 		st.Exported++

@@ -23,6 +23,8 @@ on a busy node. Keep backups of your hpt setup while you try it.
 - Purges old messages using each area's age and size limits.
 - Runs safely alongside other runs: a second motoss waits for the first one
   to finish.
+- Posts messages from files or scripts, and keeps statistics for traffic
+  reports.
 
 The message base layout is documented in
 [docs/msgbase-spec.md](docs/msgbase-spec.md), so editors and other tools can
@@ -113,6 +115,35 @@ Flags go before the extra steps: `motoss toss -c motoss.yaml scan` works,
 If another run is working, motoss waits for it to finish, by default for up
 to 10 minutes (set this with `--wait`). motoss logs to the screen and,
 if `log_file` is set, to that file as well.
+
+## Posting messages and statistics
+
+`motoss post` posts a text file, or standard input, as a message from this
+system, like `hpt post`. The text is read as UTF-8 and converted to the
+area's character set; the next `scan` sends it:
+
+```
+motoss post -c motoss.yaml -a 85.talks -s "Weekly news" news.txt
+motoss -c motoss.yaml scan
+```
+
+The author defaults to `system.sysop`, the recipient to All, and the
+origin line to `system.name`. For netmail, give the netmail area with
+`--to` and `--to-addr`.
+
+With `stats_file` set in the configuration, every step that did something
+appends a line of JSON with its counts per area and per link.
+[contrib/motoss-stats.py](contrib/motoss-stats.py) makes a traffic report
+from it, in the layout of hpt's `hptlogstat.pl`. It needs only Python 3.
+For a daily report, run it from cron just after midnight:
+
+```
+0 0 * * *  motoss-stats.py -c /etc/ftn/motoss.yaml 1 | motoss post -c /etc/ftn/motoss.yaml -a 85.talks -s "Tosser statistics" && motoss -c /etc/ftn/motoss.yaml scan
+```
+
+`motoss-stats.py --help` lists its options: a number of days, an area
+mask such as `ru.*`, `--traffic` to sort by traffic and `--links` for the
+traffic per link.
 
 ## License
 

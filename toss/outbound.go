@@ -195,6 +195,15 @@ func (t *Tosser) Pack(st *Stats) error {
 			}
 		}
 		unlock()
+		packed := 0
+		for _, it := range items {
+			if it.kind == "n" || t.cfg.link(a) != nil {
+				packed++
+			}
+		}
+		if packed > 0 {
+			st.link(a).PacketsOut += packed
+		}
 	}
 	return nil
 }

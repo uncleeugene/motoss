@@ -528,6 +528,7 @@ func (im *importer) finish() {
 	}
 	if im.logdir != "" {
 		c.Paths.LogFile = filepath.Join(im.logdir, "motoss.log")
+		c.Paths.StatsFile = filepath.Join(im.logdir, "motoss-stats.jsonl")
 	}
 	if c.Paths.TempOutbound == "" && c.Paths.Outbound != "" {
 		c.Paths.TempOutbound = filepath.Join(filepath.Dir(c.Paths.Outbound), "temp")

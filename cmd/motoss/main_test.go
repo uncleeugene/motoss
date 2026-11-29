@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,5 +181,48 @@ func TestImportSquish(t *testing.T) {
 	}
 	if _, err := runCLI(t, "import-squish", "-c", cfg, "--area", "RU.HOME"); err == nil {
 		t.Error("--area without a path was accepted")
+	}
+}
+
+func TestPostAndStatsFile(t *testing.T) {
+	cfg, dir := setup(t)
+	data, _ := os.ReadFile(cfg)
+	conf := strings.Replace(string(data), "  message_base:", "  stats_file: "+filepath.Join(dir, "stats.jsonl")+"\n  message_base:", 1)
+	conf = strings.Replace(conf, "  name: Test Station", "  name: Test Station\n  sysop: Test Sysop", 1)
+	os.WriteFile(cfg, []byte(conf), 0o600)
+	text := filepath.Join(dir, "report.txt")
+	os.WriteFile(text, []byte("Traffic report\n"), 0o644)
+
+	out, err := runCLI(t, "post", "-c", cfg, "-a", "ru.home", "-s", "Tosser statistics", text)
+	if err != nil || !strings.Contains(out, `posted "Tosser statistics" to RU.HOME from Test Sysop`) {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, err := runCLI(t, "scan", "-c", cfg); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	lines, _ := os.ReadFile(filepath.Join(dir, "stats.jsonl"))
+	var steps []string
+	for _, l := range strings.Split(strings.TrimSpace(string(lines)), "\n") {
+		var rec struct {
+			Step     string `json:"step"`
+			Exported int    `json:"exported"`
+			Areas    map[string]struct {
+				Local int `json:"local"`
+			} `json:"areas"`
+		}
+		if err := json.Unmarshal([]byte(l), &rec); err != nil {
+			t.Fatalf("%q: %v", l, err)
+		}
+		steps = append(steps, rec.Step)
+		if rec.Step == "scan" && (rec.Exported != 1 || rec.Areas["RU.HOME"].Local+rec.Areas["ru.home"].Local != 1) {
+			t.Errorf("scan record %s", l)
+		}
+	}
+	// Steps that did nothing (the post itself is not a step) leave no record.
+	if got := strings.Join(steps, " "); got != "scan pack" {
+		t.Errorf("records for %q\n%s", got, lines)
+	}
+	if _, err := runCLI(t, "post", "-c", cfg, "-a", "ru.home", filepath.Join(dir, "missing.txt")); err == nil {
+		t.Error("a missing file was posted")
 	}
 }

@@ -79,6 +79,15 @@ paths:
   message_base: /home/ftn/.data/mail/msgbase.sqlite
   # Optional. motoss logs to the screen and appends to this file.
   log_file: /home/ftn/.data/logs/motoss.log
+  # Optional. Statistics: every step that did something appends one line
+  # of JSON here, with its counts per area and per link. contrib/motoss-stats.py
+  # makes a traffic report from it (to post with "motoss post"). Each line
+  # is a record like
+  #   {"time": "2026-11-30T00:19:14+05:00", "step": "toss", "packets": 3,
+  #    "echomail": 6, ..., "areas": {"ru.home": {"received": 3, ...}},
+  #    "links": {"2:5083/444": {"packets_in": 1, "messages_in": 6, ...}}}
+  # The file only grows: remove or rotate it as you like.
+  stats_file: /home/ftn/.data/logs/motoss-stats.jsonl
 
 # -----------------------------------------------------------------------------
 # Special areas

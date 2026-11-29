@@ -56,6 +56,7 @@ type Paths struct {
 	TempOutbound    string `yaml:"temp_outbound"`
 	MessageBase     string `yaml:"message_base"`
 	LogFile         string `yaml:"log_file,omitempty"`
+	StatsFile       string `yaml:"stats_file,omitempty"`
 }
 
 type SpecialAreas struct {
@@ -187,6 +188,7 @@ func (c *Config) Toss() (toss.Config, error) {
 		TempInbound: c.Paths.TempInbound, Outbound: c.Paths.Outbound, TempOutbound: c.Paths.TempOutbound,
 		NetmailArea: c.Areas.Netmail, BadArea: c.Areas.Bad, DupeArea: c.Areas.Dupe,
 		BundleSize: int64(c.Packing.BundleSizeKB) << 10, PacketSize: int64(c.Packing.PacketSizeKB) << 10,
+		SystemName: c.System.Name, Sysop: c.System.Sysop,
 	}
 	if len(c.System.Addresses) == 0 {
 		fail("system.addresses: at least one address is needed")
