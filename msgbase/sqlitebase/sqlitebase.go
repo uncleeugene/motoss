@@ -381,6 +381,30 @@ func (b *Base) UpdateLocal(m *msgbase.Message) error {
 	})
 }
 
+func (b *Base) ForRescan(areaID int64, count int, since time.Time) ([]msgbase.Message, error) {
+	q := b.db.Where("area_id = ? AND state <> ?", areaID, string(msgbase.LocalNew))
+	if !since.IsZero() {
+		q = q.Where("arrived_at >= ?", since.Unix())
+	}
+	var rows []messageRow
+	if count > 0 {
+		// The newest count, returned oldest first.
+		if err := q.Order("id DESC").Limit(count).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+			rows[i], rows[j] = rows[j], rows[i]
+		}
+	} else if err := q.Order("id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]msgbase.Message, len(rows))
+	for i, r := range rows {
+		out[i] = r.toMessage()
+	}
+	return out, nil
+}
+
 func (b *Base) Pending() ([]msgbase.Message, error) {
 	var rows []messageRow
 	if err := b.db.Where("state = ?", string(msgbase.LocalNew)).Order("id").Find(&rows).Error; err != nil {

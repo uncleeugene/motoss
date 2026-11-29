@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/text/encoding/charmap"
 
@@ -37,7 +38,7 @@ func (t *Tosser) isRobot(to []byte) bool {
 // areafix handles a request to the areafix robot straight from the packet
 // (hpt: areafixfrompkt), checks it as hpt does, applies the subscription
 // changes and queues the replies as local netmail for the export step.
-func (t *Tosser) areafix(b msgbase.Base, msg *msgbase.Message, link *Link, st *Stats) error {
+func (t *Tosser) areafix(b msgbase.Base, msg *msgbase.Message, link *Link, out *outbox, st *Stats) error {
 	st.Areafix++
 	if t.cfg.Areafix.KeepRequests {
 		req := *msg
@@ -86,7 +87,18 @@ func (t *Tosser) areafix(b msgbase.Base, msg *msgbase.Message, link *Link, st *S
 			t.Log.Printf("areafix: help file: %v", err)
 		}
 	}
+	var rescanErr error
+	req.Rescan = func(tag string, count, days int) (int, bool) {
+		n, ok, err := t.rescan(b, tag, count, days, link, out, st)
+		if err != nil && rescanErr == nil {
+			rescanErr = err
+		}
+		return n, ok
+	}
 	res := areafix.Process(req)
+	if rescanErr != nil {
+		return rescanErr
+	}
 
 	var changes []Change
 	for _, c := range res.Changes {
@@ -116,6 +128,39 @@ func (t *Tosser) areafix(b msgbase.Base, msg *msgbase.Message, link *Link, st *S
 		}
 	}
 	return nil
+}
+
+// rescan sends messages of an area stored here to a link again (hpt
+// %RESCAN): each with a RESCANNED kludge (FSC-0057) after the AREA line,
+// this system and the link added to SEEN-BY and this system to PATH,
+// whatever SEEN-BY says. Passthrough areas keep nothing to rescan.
+func (t *Tosser) rescan(b msgbase.Base, tag string, count, days int, link *Link, out *outbox, st *Stats) (int, bool, error) {
+	area := t.cfg.area(tag)
+	id, ok := t.areaIDs[strings.ToUpper(tag)]
+	if area == nil || area.Passthrough || !ok {
+		return 0, false, nil
+	}
+	var since time.Time
+	if days > 0 {
+		since = t.Now().AddDate(0, 0, -days)
+	}
+	msgs, err := b.ForRescan(id, count, since)
+	if err != nil {
+		return 0, false, err
+	}
+	our := area.AKA
+	if our.Zone == 0 {
+		our = t.cfg.main()
+	}
+	kludge := []byte("\x01RESCANNED " + t.cfg.ourAKA(link).String() + "\r")
+	for i := range msgs {
+		m := &msgs[i]
+		text := append(append([]byte(nil), kludge...), m.Text...)
+		pm := msgbase.ToPacked(m, "", 0, 0, 0, 0)
+		t.sendEcho(area, text, pm, our, msgtext.Parse(m.Text).SeenBy(), []*Link{link}, true, out, st)
+	}
+	t.Log.Printf("areafix: rescanned %d messages of %s to %s", len(msgs), strings.ToUpper(tag), link.Addr)
+	return len(msgs), true, nil
 }
 
 var msgSerial atomic.Uint32

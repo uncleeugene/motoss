@@ -1,6 +1,7 @@
 package areafix
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -68,7 +69,7 @@ func TestListingCommands(t *testing.T) {
 	for _, rep := range r.Replies {
 		subjects = append(subjects, rep.Subject)
 	}
-	want := "Areafix reply: node change request|Areafix reply: list request|Areafix reply: linked request|Areafix reply: unlinked request|Areafix reply: help request|Areafix reply: rescan request"
+	want := "Areafix reply: node change request|Areafix reply: list request|Areafix reply: linked request|Areafix reply: unlinked request|Areafix reply: help request"
 	if strings.Join(subjects, "|") != want {
 		t.Fatalf("subjects:\n%s", strings.Join(subjects, "\n"))
 	}
@@ -96,5 +97,41 @@ func TestNoCommandsNoChangeReply(t *testing.T) {
 	r := Process(req("", "%list"))
 	if len(r.Replies) != 1 || r.Replies[0].Subject != "Areafix reply: list request" {
 		t.Errorf("replies %+v", r.Replies)
+	}
+}
+
+func TestRescan(t *testing.T) {
+	var calls []string
+	r := req(
+		"%RESCAN ru.home",      // all
+		"%rescan RU.HOME 5",    // newest 5
+		"%RESCAN ru.home R=7",  // newest 7
+		"%RESCAN ru.home /R=3", // newest 3
+		"%RESCAN ru.home 2 D",  // last 2 days
+		"%RESCAN ru.home 10d",  // last 10 days
+		"%RESCAN ru.husky",     // not linked
+		"%RESCAN su.nosuch",    // not found
+		"+ru.husky /R=4",       // subscribe and rescan
+		"%RESCAN ru.*",         // pattern: linked ones only
+		"%RESCAN",              // incomplete
+	)
+	r.Rescan = func(tag string, count, days int) (int, bool) {
+		calls = append(calls, strings.ToUpper(tag)+" "+strconv.Itoa(count)+" "+strconv.Itoa(days))
+		return 42, true
+	}
+	res := Process(r)
+	want := "RU.HOME 0 0|RU.HOME 5 0|RU.HOME 7 0|RU.HOME 3 0|RU.HOME 0 2|RU.HOME 0 10|RU.HUSKY 4 0|RU.HOME 0 0|RU.HUSKY 0 0"
+	if got := strings.Join(calls, "|"); got != want {
+		t.Errorf("rescans:\n got %s\nwant %s", got, want)
+	}
+	text := res.Replies[0].Text
+	for _, w := range []string{"rescanned 42 mails", "RU.HUSKY " + strings.Repeat(".", 41) + "  is not linked for rescan", "SU.NOSUCH", "not found", "added", "error line"} {
+		if !strings.Contains(text, w) {
+			t.Errorf("reply lacks %q:\n%s", w, text)
+		}
+	}
+	// Without rescan support the request is answered, not ignored.
+	if res := Process(req("%RESCAN ru.home")); !strings.Contains(res.Replies[0].Text, "rescan is not supported") {
+		t.Errorf("no rescan support:\n%s", res.Replies[0].Text)
 	}
 }

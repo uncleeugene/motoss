@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -31,6 +32,11 @@ type Request struct {
 	System, Link string
 	// Help is the help text (hpt's helpfile); empty uses a built-in one.
 	Help string
+	// Rescan sends the area's messages to the link again: the newest count
+	// of them, or those of the last days days (both 0: all). It returns how
+	// many it sent, or ok=false if the area cannot be rescanned. Nil means
+	// rescan is not supported.
+	Rescan func(tag string, count, days int) (sent int, ok bool)
 }
 
 // Change is a subscription change to apply.
@@ -100,6 +106,14 @@ func Process(req Request) Result {
 			goto done // tearline: end of commands
 		case strings.HasPrefix(cmd, "* Origin:"):
 			continue
+		case len(cmd) >= 7 && strings.EqualFold(cmd[:7], "%rescan"):
+			f := strings.Fields(cmd[7:])
+			if len(f) == 0 {
+				changes = append(changes, line(cmd, "error line"))
+				continue
+			}
+			count, days := rescanAmount(f[1:])
+			changes = append(changes, rescan(areas, req, f[0], count, days)...)
 		case strings.HasPrefix(cmd, "%"):
 			if r, ok := percent(cmd, areas, req); ok {
 				res.Replies = append(res.Replies, r)
@@ -113,10 +127,11 @@ func Process(req Request) Result {
 		default:
 			tag := strings.TrimPrefix(cmd, "+")
 			if f := strings.Fields(tag); len(f) > 1 {
-				// "AREA /R" or "AREA R=n": subscribe and rescan.
+				// "AREA /R", "AREA /R=n" or "AREA R=n": subscribe and rescan.
 				tag = f[0]
 				changes = append(changes, edit(&res, areas, req.Groups, tag, true)...)
-				changes = append(changes, line(tag, "rescan is not supported"))
+				count, days := rescanAmount(f[1:])
+				changes = append(changes, rescan(areas, req, tag, count, days)...)
 				continue
 			}
 			changes = append(changes, edit(&res, areas, req.Groups, strings.TrimSpace(tag), true)...)
@@ -128,6 +143,57 @@ done:
 		res.Replies = append([]Reply{{Subject: "Areafix reply: node change request", Text: text}}, res.Replies...)
 	}
 	return res
+}
+
+// rescanAmount reads hpt's rescan arguments: "/R", "/R=n", "R=n", "n"
+// (the newest n messages) or "n D" / "nD" (the last n days).
+func rescanAmount(args []string) (count, days int) {
+	s := strings.ToUpper(strings.Join(args, ""))
+	s = strings.TrimPrefix(s, "/R")
+	s = strings.TrimPrefix(s, "R")
+	s = strings.TrimPrefix(s, "=")
+	daysUnit := strings.HasSuffix(s, "D")
+	n, err := strconv.Atoi(strings.TrimSuffix(s, "D"))
+	if err != nil || n < 0 {
+		return 0, 0
+	}
+	if daysUnit {
+		return 0, n
+	}
+	return n, 0
+}
+
+// rescan resends the linked areas matching tag.
+func rescan(areas []Area, req Request, tag string, count, days int) []string {
+	re := pattern(tag)
+	wild := strings.ContainsAny(tag, "*?")
+	var out []string
+	matched := false
+	for _, a := range areas {
+		if !re.MatchString(a.Tag) || !accessible(a, req.Groups) {
+			continue
+		}
+		matched = true
+		name := strings.ToUpper(a.Tag)
+		switch {
+		case !a.Linked:
+			if !wild {
+				out = append(out, line(name, "is not linked for rescan"))
+			}
+		case req.Rescan == nil:
+			out = append(out, line(name, "rescan is not supported"))
+		default:
+			if n, ok := req.Rescan(a.Tag, count, days); ok {
+				out = append(out, line(name, fmt.Sprintf("rescanned %d mails", n)))
+			} else {
+				out = append(out, line(name, "rescan is not supported"))
+			}
+		}
+	}
+	if !matched {
+		out = append(out, line(strings.ToUpper(tag), "not found"))
+	}
+	return out
 }
 
 // edit subscribes or unsubscribes the areas matching tag (with wildcards).
@@ -197,7 +263,7 @@ func percent(cmd string, areas []Area, req Request) (Reply, bool) {
 		return Reply{"Areafix reply: help request", strings.ReplaceAll(strings.ReplaceAll(help, "\r\n", "\r"), "\n", "\r")}, true
 	case "avail":
 		return Reply{"Areafix reply: available areas", " \r Requests are not forwarded to uplinks: use %LIST for the areas here.\r"}, true
-	case "pause", "resume", "rescan", "info", "packer", "compress", "rsb", "rules", "pktsize", "arcmailsize",
+	case "pause", "resume", "info", "packer", "compress", "rsb", "rules", "pktsize", "arcmailsize",
 		"areafixpwd", "filefixpwd", "pktpwd", "ticpwd", "from":
 		return Reply{"Areafix reply: " + word + " request", " \r %" + strings.ToUpper(word) + " is not supported here. Please ask the sysop.\r"}, true
 	}
@@ -231,6 +297,8 @@ const defaultHelp = `Areafix commands (one per line, the subject is your areafix
  %LIST           list the areas available to you
  %QUERY          list the areas you are linked to (also %LINKED)
  %UNLINKED       list the areas you are not linked to
+ %RESCAN AREA [n|nD]  send the newest n messages (or those of the last
+                 n days, or all) of AREA again; also +AREA /R=n
  %HELP           this text
 
 Everything after a tearline (---) is ignored.

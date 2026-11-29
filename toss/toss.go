@@ -538,8 +538,8 @@ func (t *Tosser) forwardEcho(area *Area, text []byte, m *pkt.Message, source *ft
 			otherZone = append(otherZone, l)
 		}
 	}
-	t.sendEcho(area, text, m, our, seen, sameZone, out, st)
-	t.sendEcho(area, text, m, our, gated, otherZone, out, st)
+	t.sendEcho(area, text, m, our, seen, sameZone, false, out, st)
+	t.sendEcho(area, text, m, our, gated, otherZone, false, out, st)
 }
 
 // keepOnly returns the SEEN-BY entries that are in keep.
@@ -557,15 +557,16 @@ func keepOnly(seen, keep []msgtext.Node2D) []msgtext.Node2D {
 }
 
 // sendEcho queues a copy with SEEN-BY based on seen for the links that do
-// not appear in it. Points never appear in SEEN-BY, so they always get it.
-func (t *Tosser) sendEcho(area *Area, text []byte, m *pkt.Message, our ftn.Addr, seen []msgtext.Node2D, links []*Link, out *outbox, st *Stats) {
+// not appear in it (all of them with force, for a rescan). Points never
+// appear in SEEN-BY, so they always get it.
+func (t *Tosser) sendEcho(area *Area, text []byte, m *pkt.Message, our ftn.Addr, seen []msgtext.Node2D, links []*Link, force bool, out *outbox, st *Stats) {
 	inSeen := map[msgtext.Node2D]bool{}
 	for _, n := range seen {
 		inSeen[n] = true
 	}
 	var targets []*Link
 	for _, l := range links {
-		if l.Addr.Point == 0 && inSeen[msgtext.Node2D{Net: l.Addr.Net, Node: l.Addr.Node}] {
+		if !force && l.Addr.Point == 0 && inSeen[msgtext.Node2D{Net: l.Addr.Net, Node: l.Addr.Node}] {
 			continue
 		}
 		targets = append(targets, l)
@@ -606,7 +607,7 @@ func (t *Tosser) netmail(b msgbase.Base, m *pkt.Message, msg *msgbase.Message, l
 		return t.toBad(b, msg, "", "netmail without a destination", st)
 	}
 	if t.cfg.isOurs(dest) && t.isRobot(msg.To) {
-		return t.areafix(b, msg, link, st)
+		return t.areafix(b, msg, link, out, st)
 	}
 	if t.cfg.isOurs(dest) {
 		id, ok := t.areaIDs[strings.ToUpper(t.cfg.NetmailArea)]

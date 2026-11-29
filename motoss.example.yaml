@@ -288,7 +288,9 @@ routes:
 # -----------------------------------------------------------------------------
 # Links manage their subscriptions by netmail to the robot: the subject is
 # their areafix password, each line a command (+AREA, -AREA, %LIST,
-# %QUERY, %UNLINKED, %HELP). Changes are saved in this file.
+# %QUERY, %UNLINKED, %HELP). Changes are saved in this file. %RESCAN AREA
+# [n | nD] (or +AREA /R=n) sends the newest n messages, those of the last
+# n days, or all of them, again.
 areafix:
   # The names the robot answers to. Default: AreaFix, AreaMgr.
   names:

@@ -147,6 +147,12 @@ type Base interface {
 	// UpdateLocal changes a message that has not been exported yet.
 	UpdateLocal(m *Message) error
 
+	// ForRescan returns messages of an area to send to a link again, oldest
+	// first: the newest count of them, or those that arrived since since
+	// (count 0 and zero since: all). Local messages not yet exported are
+	// left out: the export sends them anyway.
+	ForRescan(areaID int64, count int, since time.Time) ([]Message, error)
+
 	// Pending returns the messages waiting for export, oldest first.
 	Pending() ([]Message, error)
 	MarkExported(ids []int64, at time.Time) error

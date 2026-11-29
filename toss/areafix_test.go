@@ -2,8 +2,10 @@ package toss
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"uncleeugene.kz/motoss/ftn"
 	"uncleeugene.kz/motoss/msgtext"
@@ -109,5 +111,87 @@ func TestAreafixSecurity(t *testing.T) {
 	e.run()
 	if !changed {
 		t.Error("right areafix password refused")
+	}
+}
+
+func TestRescan(t *testing.T) {
+	e := newEnv(t, "pw444")
+	for i := 1; i <= 5; i++ {
+		e.packet(e.cfg.SecureInbound, "2:5083/444", "pw444",
+			pm{area: "RU.HOME", from: "A", to: "All", subj: "m" + strconv.Itoa(i), text: echoText("2:5083/444 "+strconv.Itoa(i), "hi", "5020/1042 5083/444", "5020/1042 5083/444")})
+	}
+	e.run()
+	pw2 := "pt2"
+	countRU := func(a string) (n int, msgs []outMsg) {
+		all, _ := e.outbound(addr(a))
+		for _, m := range all {
+			if tag, _, ok := m.msg.SplitArea(); ok && tag == "RU.HOME" {
+				msgs = append(msgs, m)
+			}
+		}
+		return len(msgs), msgs
+	}
+	if n, _ := countRU("2:5083/85.2"); n != 0 {
+		t.Fatalf("point 2 is not subscribed but has %d", n)
+	}
+
+	// Subscribe and rescan the newest 2.
+	e.packet(e.cfg.SecureInbound, "2:5083/85.2", pw2, pm{from: "P2", to: "AreaFix", subj: pw2,
+		text: "+RU.HOME /R=2\r--- x\r", orig: "2:5083/85.2", dest: "2:5083/85"})
+	e.run()
+	n, msgs := countRU("2:5083/85.2")
+	if n != 2 || string(msgs[0].msg.Subject) != "m4" || string(msgs[1].msg.Subject) != "m5" {
+		t.Fatalf("rescan /R=2: %d messages", n)
+	}
+	_, text, _ := msgs[0].msg.SplitArea()
+	if !bytes.HasPrefix(text, []byte("\x01RESCANNED 2:5083/85\r\x01MSGID: 2:5083/444 4\r")) {
+		t.Errorf("RESCANNED kludge must follow the AREA line:\n%q", text)
+	}
+	tx := msgtext.Parse(text)
+	if p := tx.Path(); p[len(p)-1].String() != "5083/85" {
+		t.Errorf("PATH %v", p)
+	}
+	if !seenOf(t, msgs[0].msg)["5083/85"] {
+		t.Error("SEEN-BY lacks us")
+	}
+	reply, _ := e.outbound(addr("2:5083/85.2"))
+	found := false
+	for _, m := range reply {
+		if !m.echo && bytes.Contains(m.msg.Text, []byte("rescanned 2 mails")) && bytes.Contains(m.msg.Text, []byte("added")) {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("no reply reporting the rescan")
+	}
+
+	// %RESCAN without a count sends all 5 again; by days counts from arrival.
+	e.packet(e.cfg.SecureInbound, "2:5083/85.2", pw2, pm{from: "P2", to: "AreaFix", subj: pw2,
+		text: "%RESCAN RU.HOME\r", orig: "2:5083/85.2", dest: "2:5083/85"})
+	e.run()
+	if n, _ := countRU("2:5083/85.2"); n != 2+5 {
+		t.Errorf("after %%RESCAN: %d", n)
+	}
+	e.ts.Now = func() time.Time { return friday.AddDate(0, 0, 3) }
+	for _, c := range []struct {
+		cmd  string
+		want int
+	}{{"%RESCAN RU.HOME 2 D", 0}, {"%RESCAN RU.HOME 5D", 5}} {
+		before, _ := countRU("2:5083/85.2")
+		e.packet(e.cfg.SecureInbound, "2:5083/85.2", pw2, pm{from: "P2", to: "AreaFix", subj: pw2,
+			text: c.cmd + "\r", orig: "2:5083/85.2", dest: "2:5083/85"})
+		e.run()
+		after, _ := countRU("2:5083/85.2")
+		if after-before != c.want {
+			t.Errorf("%s: %d messages, want %d", c.cmd, after-before, c.want)
+		}
+	}
+
+	// The uplink is in SEEN-BY of every message, but asked for them.
+	e.packet(e.cfg.SecureInbound, "2:5083/444", "pw444", pm{from: "Sysop", to: "AreaFix", subj: "pw444",
+		text: "%RESCAN RU.HOME 1\r", orig: "2:5083/444", dest: "2:5083/85"})
+	e.run()
+	if n, _ := countRU("2:5083/444"); n != 1 {
+		t.Errorf("rescan to the uplink: %d", n)
 	}
 }

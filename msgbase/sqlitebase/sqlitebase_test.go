@@ -397,3 +397,40 @@ func TestTwoProgramsWriteAtOnce(t *testing.T) {
 		t.Errorf("%d messages, want 40", n)
 	}
 }
+
+func TestForRescan(t *testing.T) {
+	b, _ := newBase(t)
+	a := echoArea(t, b, "RU.HOME")
+	base := time.Unix(1700000000, 0)
+	var ids []int64
+	for i := 0; i < 5; i++ {
+		m := msg(a.ID, "", "")
+		m.ArrivedAt = base.Add(time.Duration(i) * 24 * time.Hour)
+		b.Add(m)
+		ids = append(ids, m.ID)
+	}
+	local := msg(a.ID, "", "")
+	local.State = msgbase.LocalNew
+	b.Add(local)
+
+	got := func(count int, since time.Time) []int64 {
+		ms, err := b.ForRescan(a.ID, count, since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []int64
+		for _, m := range ms {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+	if g := got(0, time.Time{}); len(g) != 5 || g[0] != ids[0] {
+		t.Errorf("all: %v (the unexported local message must be left out)", g)
+	}
+	if g := got(2, time.Time{}); len(g) != 2 || g[0] != ids[3] || g[1] != ids[4] {
+		t.Errorf("newest 2, oldest first: %v", g)
+	}
+	if g := got(0, base.Add(3*24*time.Hour)); len(g) != 2 || g[0] != ids[3] {
+		t.Errorf("since day 3: %v", g)
+	}
+}
