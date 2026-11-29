@@ -130,48 +130,14 @@ func runSteps(path string, names []string, wait time.Duration, out io.Writer) er
 		todo = append(todo, findStep("pack"))
 	}
 
-	cfg, err := config.Load(path)
+	r, err := startRun(path, wait, out)
 	if err != nil {
 		return err
 	}
-	tc, _ := cfg.Toss()
-	tc.ProductName = "motoss " + Version
+	defer r.close()
+	cfg, logger := r.cfg, r.log
 
-	logw := io.Writer(out)
-	if cfg.Paths.LogFile != "" {
-		if err := os.MkdirAll(filepath.Dir(cfg.Paths.LogFile), 0o755); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(cfg.Paths.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		logw = io.MultiWriter(out, f)
-	}
-	logger := log.New(logw, "", log.LstdFlags)
-
-	if err := os.MkdirAll(filepath.Dir(cfg.Paths.MessageBase), 0o755); err != nil {
-		return err
-	}
-	lock, err := acquireLock(cfg.Paths.MessageBase+".lock", wait, func(holder string) {
-		logger.Printf("another motoss run%s is working; waiting up to %s", holder, wait)
-	})
-	if err != nil {
-		logger.Print(err)
-		return err
-	}
-	defer lock.release()
-
-	base, err := sqlitebase.Open(cfg.Paths.MessageBase, sqlitebase.Options{
-		Create: true, SystemAddress: cfg.System.Addresses[0], CreatedBy: "motoss " + Version,
-	})
-	if err != nil {
-		return err
-	}
-	defer base.Close()
-
-	t, err := toss.New(tc, base)
+	t, err := toss.New(r.tc, r.base)
 	if err != nil {
 		return err
 	}
@@ -214,4 +180,71 @@ func runSteps(path string, names []string, wait time.Duration, out io.Writer) er
 		}
 	}
 	return failed
+}
+
+// run is what a command working on the mail has open: the configuration,
+// the log, the lock against other runs and the message base.
+type run struct {
+	cfg     *config.Config
+	tc      toss.Config
+	log     *log.Logger
+	base    *sqlitebase.Base
+	closers []func()
+}
+
+func (r *run) close() {
+	for i := len(r.closers) - 1; i >= 0; i-- {
+		r.closers[i]()
+	}
+}
+
+// startRun loads the configuration, opens the log, takes the run lock
+// (waiting up to wait for another run) and opens the message base.
+func startRun(path string, wait time.Duration, out io.Writer) (_ *run, err error) {
+	r := &run{}
+	defer func() {
+		if err != nil {
+			r.close()
+		}
+	}()
+	if r.cfg, err = config.Load(path); err != nil {
+		return nil, err
+	}
+	r.tc, _ = r.cfg.Toss()
+	r.tc.ProductName = "motoss " + Version
+
+	logw := io.Writer(out)
+	if r.cfg.Paths.LogFile != "" {
+		if err := os.MkdirAll(filepath.Dir(r.cfg.Paths.LogFile), 0o755); err != nil {
+			return nil, err
+		}
+		f, err := os.OpenFile(r.cfg.Paths.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			return nil, err
+		}
+		r.closers = append(r.closers, func() { f.Close() })
+		logw = io.MultiWriter(out, f)
+	}
+	r.log = log.New(logw, "", log.LstdFlags)
+
+	if err := os.MkdirAll(filepath.Dir(r.cfg.Paths.MessageBase), 0o755); err != nil {
+		return nil, err
+	}
+	lock, err := acquireLock(r.cfg.Paths.MessageBase+".lock", wait, func(holder string) {
+		r.log.Printf("another motoss run%s is working; waiting up to %s", holder, wait)
+	})
+	if err != nil {
+		r.log.Print(err)
+		return nil, err
+	}
+	r.closers = append(r.closers, lock.release)
+
+	r.base, err = sqlitebase.Open(r.cfg.Paths.MessageBase, sqlitebase.Options{
+		Create: true, SystemAddress: r.cfg.System.Addresses[0], CreatedBy: "motoss " + Version,
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.closers = append(r.closers, func() { r.base.Close() })
+	return r, nil
 }

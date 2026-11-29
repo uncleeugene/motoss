@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"uncleeugene.kz/motoss/squish/squishtest"
 )
 
 // setup writes a configuration whose paths are all under a temporary
@@ -40,7 +42,7 @@ areas:
 	return path, dir
 }
 
-func run(t *testing.T, args ...string) (string, error) {
+func runCLI(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	app := newApp()
 	var out bytes.Buffer
@@ -75,7 +77,7 @@ func TestStepsRunInGivenOrder(t *testing.T) {
 		{[]string{"-c", cfg, "purge", "SCAN"}, "purge scan"}, // -c given to motoss itself
 		{[]string{"pack", "-c", cfg}, ""},
 	} {
-		out, err := run(t, tc.args...)
+		out, err := runCLI(t, tc.args...)
 		if err != nil {
 			t.Fatalf("%v: %v\n%s", tc.args, err, out)
 		}
@@ -87,11 +89,11 @@ func TestStepsRunInGivenOrder(t *testing.T) {
 
 func TestUnknownStepRunsNothing(t *testing.T) {
 	cfg, dir := setup(t)
-	_, err := run(t, "toss", "-c", cfg, "scna")
+	_, err := runCLI(t, "toss", "-c", cfg, "scna")
 	if err == nil || !strings.Contains(err.Error(), `unknown step "scna"`) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := run(t, "toss", "scan", "-c", cfg); err == nil || !strings.Contains(err.Error(), "give flags first") {
+	if _, err := runCLI(t, "toss", "scan", "-c", cfg); err == nil || !strings.Contains(err.Error(), "give flags first") {
 		t.Errorf("a flag after the steps: err = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "msgbase.sqlite")); !os.IsNotExist(err) {
@@ -110,7 +112,7 @@ func TestEveryRunEndsWithPack(t *testing.T) {
 	if err := os.WriteFile(queued, make([]byte, 60), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := run(t, "purge", "-c", cfg); err != nil {
+	if out, err := runCLI(t, "purge", "-c", cfg); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if _, err := os.Stat(queued); !os.IsNotExist(err) {
@@ -131,7 +133,7 @@ func TestSecondRunWaitsForTheFirst(t *testing.T) {
 	}
 
 	// Gives up when the first run does not finish in time.
-	out, err := run(t, "toss", "-c", cfg, "--wait", "300ms")
+	out, err := runCLI(t, "toss", "-c", cfg, "--wait", "300ms")
 	if err == nil || !strings.Contains(err.Error(), "another motoss run (pid ") {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
@@ -141,7 +143,7 @@ func TestSecondRunWaitsForTheFirst(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		held.release()
 	}()
-	out, err = run(t, "toss", "-c", cfg, "--wait", "10s")
+	out, err = runCLI(t, "toss", "-c", cfg, "--wait", "10s")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -155,4 +157,28 @@ func TestSecondRunWaitsForTheFirst(t *testing.T) {
 		t.Fatalf("the lock was kept: %v", err)
 	}
 	again.release()
+}
+
+func TestImportSquish(t *testing.T) {
+	cfg, dir := setup(t)
+	day := time.Date(2026, 11, 1, 12, 0, 0, 0, time.Local)
+	sq := squishtest.Write(t, []squishtest.Msg{
+		{UID: 1, From: "Alice", MsgID: "2:5020/1 1", Arrived: day},
+		{UID: 2, From: "Bob", MsgID: "2:5020/1 2", Arrived: day.Add(time.Hour)},
+	}, 1)
+	out, err := runCLI(t, "import-squish", "-c", cfg, "--area", "RU.HOME="+sq, "--area", "NO.SUCH="+sq, "--reader", "Sysop")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"RU.HOME: imported 2 messages, 1 read by Sysop", "NO.SUCH: skipped: not an area of", "import-squish: 2 messages imported"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "msgbase.sqlite")); err != nil {
+		t.Error(err)
+	}
+	if _, err := runCLI(t, "import-squish", "-c", cfg, "--area", "RU.HOME"); err == nil {
+		t.Error("--area without a path was accepted")
+	}
 }

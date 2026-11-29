@@ -7,6 +7,11 @@
 #
 #     motoss import-hpt --charset CP866 -o motoss.yaml /etc/ftn/husky.cfg
 #
+# and move the mail of hpt's Squish areas into the message base (areas
+# already holding mail are skipped, so this can be run again):
+#
+#     motoss import-squish -c motoss.yaml /etc/ftn/husky.cfg
+#
 # Check a configuration with:  motoss check -c motoss.yaml
 # Process mail with:           motoss -c motoss.yaml toss scan
 #

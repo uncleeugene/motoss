@@ -39,6 +39,36 @@ type Result struct {
 	Notes []string
 	// Files lists the hpt files read.
 	Files []string
+	// Bases lists the message base of each area hpt stores, for moving
+	// the mail into motoss (see the squishimport package).
+	Bases []Base
+}
+
+// Base is where hpt keeps an area's messages.
+type Base struct {
+	Tag string
+	// Path is the base as fidoconfig gives it: a file name without
+	// extension for Squish and JAM, a directory for *.msg.
+	Path string
+	// Format is "squish", "jam" or "msg" (hpt's default).
+	Format string
+}
+
+func (im *importer) specialBase(t []string) {
+	if len(t) >= 3 && !strings.EqualFold(t[2], "passthrough") {
+		im.res.Bases = append(im.res.Bases, baseOf(t))
+	}
+}
+
+// baseOf reads the base of an area line: "<kw> <tag> <path> [options]".
+func baseOf(t []string) Base {
+	b := Base{Tag: t[1], Path: t[2], Format: "msg"}
+	for i := 3; i+1 < len(t); i++ {
+		if strings.EqualFold(t[i], "-b") {
+			b.Format = strings.ToLower(t[i+1])
+		}
+	}
+	return b
 }
 
 type importer struct {
@@ -229,14 +259,17 @@ func (im *importer) line(t []string) error {
 		}
 		im.cfg.CarbonCopy.Area = arg
 	case "netmailarea":
+		im.specialBase(t)
 		if im.cfg.Areas.Netmail != "" {
 			im.note("more than one netmail area; %s is the main one, %s is not converted", im.cfg.Areas.Netmail, arg)
 		} else {
 			im.cfg.Areas.Netmail = arg
 		}
 	case "badarea":
+		im.specialBase(t)
 		im.cfg.Areas.Bad = arg
 	case "dupearea":
+		im.specialBase(t)
 		im.cfg.Areas.Dupe = arg
 	case "echoarea", "localarea":
 		return im.area(kw, t)
@@ -389,6 +422,9 @@ func (im *importer) area(kw string, t []string) error {
 	}
 	a.Passthrough = strings.EqualFold(t[2], "passthrough")
 	im.areas = append(im.areas, a)
+	if !a.Passthrough {
+		im.res.Bases = append(im.res.Bases, baseOf(t))
+	}
 	return nil
 }
 
@@ -488,7 +524,7 @@ func (im *importer) finish() {
 	c := im.cfg
 	if im.msgbase != "" {
 		c.Paths.MessageBase = filepath.Join(filepath.Dir(filepath.Clean(im.msgbase)), "msgbase.sqlite")
-		im.note("message base: %s (hpt's Squish/JAM bases are not converted)", c.Paths.MessageBase)
+		im.note("message base: %s (move the mail of hpt's Squish areas into it with motoss import-squish)", c.Paths.MessageBase)
 	}
 	if im.logdir != "" {
 		c.Paths.LogFile = filepath.Join(im.logdir, "motoss.log")

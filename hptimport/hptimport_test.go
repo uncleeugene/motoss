@@ -96,6 +96,13 @@ EchoArea fido.intl /m/intl -sbkeep(229/0 5020/1042) -sbkeepall 2:5083/444
 		c.AreaDefaults.DupeCheck != "del" || c.AreaDefaults.DupeHistory != 14 || c.AreaDefaults.Charset != "CP866" {
 		t.Errorf("area defaults %+v", c.AreaDefaults)
 	}
+	var bases []string
+	for _, b := range res.Bases {
+		bases = append(bases, b.Tag+"="+b.Path+":"+b.Format)
+	}
+	if got, want := strings.Join(bases, " "), "NETMAIL=/data/netmail:squish BAD=/data/bad:squish DUPE=/data/dupe:squish ru.home=/m/ru.home:squish 1.my.mail=/m/my:squish fido.intl=/m/intl:msg"; got != want {
+		t.Errorf("bases\n got %s\nwant %s", got, want)
+	}
 	if intl := c.EchoAreas[3]; len(intl.SeenByKeep) != 2 || intl.SeenByKeep[1] != "5020/1042" || intl.SeenByKeepAll == nil || !*intl.SeenByKeepAll {
 		t.Errorf("sbkeep import: %+v", intl)
 	}
@@ -153,6 +160,17 @@ func TestImportRealConfig(t *testing.T) {
 	}
 	if withPassword != 5 || autocreate != 2 || !strings.Contains(strings.Join(res.Notes, "\n"), "LoopBack") {
 		t.Errorf("%d links with password, %d with autocreate", withPassword, autocreate)
+	}
+	// 42 areas, of which the passthrough ones have no base, plus the three
+	// special areas.
+	squish := 0
+	for _, b := range res.Bases {
+		if b.Format == "squish" && strings.HasPrefix(b.Path, "/home/ftn/") {
+			squish++
+		}
+	}
+	if squish != len(res.Bases) || squish < 3 {
+		t.Errorf("%d bases, %d of them Squish under /home/ftn: %+v", len(res.Bases), squish, res.Bases)
 	}
 	if c.Areafix == nil || c.Areafix.FromName != "Areafix robot" || c.Areafix.HelpFile != "/home/ftn/.config/areafix.hlp" || c.Areafix.KeepRequests {
 		t.Errorf("areafix from the robot blocks: %+v", c.Areafix)
