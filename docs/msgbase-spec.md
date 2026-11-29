@@ -66,6 +66,7 @@ Real-world reasons for principle 1, taken from echomail as tossed today:
 | `PRAGMA application_id` | `0x46544E42` (ASCII `FTNB`) |
 | `PRAGMA user_version` | `1` (the major format version, see Section 10) |
 | `PRAGMA journal_mode` | `WAL` (set by the program that creates the file; it persists) |
+| `PRAGMA auto_vacuum` | `INCREMENTAL` (set before the first table is created; Section 8.4) |
 | Encoding | UTF-8 (SQLite's default; it only affects `TEXT` columns) |
 | Suggested file name | `msgbase.sqlite` |
 
@@ -486,12 +487,13 @@ exported copy.
 - Editors MAY change a message while its `state` is `local` (editing a
   message before it is sent). Once `exported` or `received`, editors MAY
   change only `attr` (for example the received bit).
-- Deleting a message is a `DELETE` of its row; its flags go with it. Duplicate detection MUST NOT
-  rely on the `messages` table, so deleting messages never lets duplicates
-  back in (Section 9).
+- Deleting a message is a `DELETE` of its row; its flags go with it.
+  Duplicate detection MUST NOT rely on the `messages` table, so deleting
+  messages never lets duplicates back in (Section 9).
 - Removing old messages (purging) is done by the tosser or a maintenance
   tool, by age or count per area, and SHOULD be followed by
-  `PRAGMA incremental_vacuum` or a periodic `VACUUM`.
+  `PRAGMA incremental_vacuum` to return the freed space to the file
+  system.
 
 ## 9. Private data of programs
 
@@ -522,6 +524,7 @@ transaction and updates both `meta.format` and `user_version`.
 ## 11. Creating a base
 
 ```sql
+PRAGMA auto_vacuum = INCREMENTAL;  -- must come before the first table
 PRAGMA application_id = 0x46544E42;
 PRAGMA user_version = 1;
 PRAGMA journal_mode = WAL;
