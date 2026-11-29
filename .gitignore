@@ -11,3 +11,6 @@
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+
+# macOS Finder
+.DS_Store

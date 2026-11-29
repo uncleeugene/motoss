@@ -28,6 +28,12 @@ func NewWriter(w io.Writer, h *Header) (*Writer, error) {
 	return &Writer{w: bw}, nil
 }
 
+// NewAppender returns a writer that adds messages to an existing packet
+// whose terminator has been removed: it writes no header.
+func NewAppender(w io.Writer) *Writer {
+	return &Writer{w: bufio.NewWriterSize(w, 64<<10)}
+}
+
 // Write appends a message. Its fields are written as they are; only NUL
 // bytes, which would break the packet, are refused. Call Message.Validate
 // first for messages created locally.
