@@ -154,7 +154,7 @@ areafix). Editors MUST NOT create, rename or delete areas.
 
 ```sql
 CREATE TABLE messages (
-    id           INTEGER PRIMARY KEY,
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
     area_id      INTEGER NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
 
     from_name    BLOB    NOT NULL,
@@ -194,8 +194,10 @@ CREATE INDEX messages_local  ON messages(id)      WHERE state = 'local';
 CREATE INDEX messages_to     ON messages(to_name);
 ```
 
-**Identity and order.** `id` is assigned by SQLite (`INTEGER PRIMARY KEY`
-without `AUTOINCREMENT`) in arrival order. A message's position in its area
+**Identity and order.** `id` is assigned by SQLite in arrival order.
+`AUTOINCREMENT` is required: without it SQLite reuses the highest `id`
+after the newest message is deleted, and a new message would inherit the
+deleted one's read flags and last-read position. A message's position in its area
 is its rank by `id` within that area (Section 7). Writers MUST NOT change
 `id` or `area_id` of an existing message; moving a message to another area
 is a delete and an insert.
