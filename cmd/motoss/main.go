@@ -11,8 +11,8 @@ import (
 
 	"github.com/urfave/cli/v2"
 
-	"uncleeugene.kz/motoss/config"
-	"uncleeugene.kz/motoss/hptimport"
+	"github.com/uncleeugene/motoss/config"
+	"github.com/uncleeugene/motoss/hptimport"
 )
 
 // Version of motoss.

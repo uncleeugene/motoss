@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"uncleeugene.kz/motoss/bso"
-	"uncleeugene.kz/motoss/msgbase"
-	"uncleeugene.kz/motoss/toss"
+	"github.com/uncleeugene/motoss/bso"
+	"github.com/uncleeugene/motoss/msgbase"
+	"github.com/uncleeugene/motoss/toss"
 )
 
 const sample = `

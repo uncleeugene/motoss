@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"uncleeugene.kz/motoss/ftn"
-	"uncleeugene.kz/motoss/toss"
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/toss"
 )
 
 const commented = `# My system. This comment must survive.

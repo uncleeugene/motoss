@@ -1,0 +1,119 @@
+# motoss
+
+motoss is a FidoNet (FTN) tosser written in Go. It stores mail in a single
+SQLite file instead of Squish or JAM. It follows hpt's habits, imports an
+existing hpt configuration and moves Squish areas over, so a node can switch
+without starting from scratch.
+
+motoss is early work: it runs on a test point, but has not yet replaced hpt
+on a busy node. Keep backups of your hpt setup while you try it.
+
+## What it does
+
+- Tosses packets and ArcMail bundles from the secure and insecure inbounds,
+  and packs outgoing mail into a Binkley-style outbound.
+- Echomail: duplicate checking compatible with hpt (MSGID, or a CRC for
+  messages without one), SEEN-BY and PATH handling, zone gating, passthrough
+  areas, and areas created automatically from incoming mail.
+- Netmail: routing, crash and hold flavours, and carbon copies to a local
+  area.
+- An areafix robot with hpt's commands, including `%RESCAN`. Subscription
+  changes are written back to the configuration file without losing its
+  comments.
+- Purges old messages using each area's age and size limits.
+- Runs safely alongside other runs: a second motoss waits for the first one
+  to finish.
+
+The message base layout is documented in
+[docs/msgbase-spec.md](docs/msgbase-spec.md), so editors and other tools can
+read and write it directly. A fork of the gossipEd editor that works with it
+is in the `sqlite-base` branch of
+[uncleeugene/gossiped](https://github.com/uncleeugene/gossiped).
+
+## Install
+
+You need Go 1.25 or newer. motoss is pure Go, so it builds without a C
+compiler and cross-compiles to Linux, the BSDs, macOS and Windows.
+
+```
+go install github.com/uncleeugene/motoss/cmd/motoss@latest
+```
+
+Or build it from a clone:
+
+```
+git clone https://github.com/uncleeugene/motoss
+cd motoss
+go build ./cmd/motoss
+```
+
+## Moving from hpt
+
+1. Convert your hpt configuration:
+
+   ```
+   motoss import-hpt --charset CP866 -o motoss.yaml /etc/ftn/husky.cfg
+   ```
+
+   It prints notes on anything it could not convert. Read
+   [motoss.example.yaml](motoss.example.yaml), which explains every
+   option, and adjust the result. The file contains link passwords and is
+   written readable by its owner only.
+
+2. Check it:
+
+   ```
+   motoss check -c motoss.yaml
+   ```
+
+3. Move your mail from the Squish areas:
+
+   ```
+   motoss import-squish -c motoss.yaml /etc/ftn/husky.cfg
+   ```
+
+   Run this before the first toss: areas that already hold messages are
+   skipped (unless you add `--force`), so the import can be run again
+   safely. The Squish files are only read, never changed. The import:
+
+   - keeps your read marks and last-read position, for the sysop name or
+     the one given with `--reader`;
+   - marks mail hpt already sent as sent, so it is not sent again;
+   - leaves your own messages that hpt had not sent yet for the next scan
+     (`--no-send` marks them sent instead);
+   - records imported echomail for duplicate checking.
+
+   Squish bases are often damaged after years of use: the import finds
+   messages Squish itself has lost track of, imports them without sending
+   them, and lists them so you can check them.
+
+## Running
+
+Mail is processed in steps. Each step is a command, and you can list more
+steps after it to run them in order in a single run:
+
+| Step    | What it does |
+|---------|--------------|
+| `toss`  | Toss the inbound: store, forward and route mail, answer areafix. |
+| `scan`  | Send messages written on this system, including areafix replies. |
+| `pack`  | Move packets waiting in the temporary outbound into the outbound. |
+| `purge` | Remove old messages by the areas' `purge_days` and `max_messages`. |
+
+Every run ends by packing the outbound. Typical calls:
+
+```
+motoss -c motoss.yaml toss scan    # after a mailer session
+motoss -c motoss.yaml scan         # after writing mail in an editor
+motoss -c motoss.yaml purge        # once a day, from cron
+```
+
+Flags go before the extra steps: `motoss toss -c motoss.yaml scan` works,
+`motoss toss scan -c motoss.yaml` does not.
+
+If another run is working, motoss waits for it to finish, by default for up
+to 10 minutes (set this with `--wait`). motoss logs to the screen and,
+if `log_file` is set, to that file as well.
+
+## License
+
+MIT; see [LICENSE](LICENSE).

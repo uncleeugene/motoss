@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"uncleeugene.kz/motoss/ftn"
-	"uncleeugene.kz/motoss/pkt"
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/pkt"
 )
 
 func countMessages(t *testing.T, path string) int {

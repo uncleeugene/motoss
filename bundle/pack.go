@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"uncleeugene.kz/motoss/ftn"
+	"github.com/uncleeugene/motoss/ftn"
 )
 
 // BaseName returns the name base used for bundles from one system to

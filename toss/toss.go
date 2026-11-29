@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"uncleeugene.kz/motoss/bso"
-	"uncleeugene.kz/motoss/bundle"
-	"uncleeugene.kz/motoss/ftn"
-	"uncleeugene.kz/motoss/msgbase"
-	"uncleeugene.kz/motoss/msgtext"
-	"uncleeugene.kz/motoss/pkt"
+	"github.com/uncleeugene/motoss/bso"
+	"github.com/uncleeugene/motoss/bundle"
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/msgbase"
+	"github.com/uncleeugene/motoss/msgtext"
+	"github.com/uncleeugene/motoss/pkt"
 )
 
 // Stats counts what a run did.

@@ -4,7 +4,7 @@ import (
 	"hash/crc32"
 	"time"
 
-	"uncleeugene.kz/motoss/msgtext"
+	"github.com/uncleeugene/motoss/msgtext"
 )
 
 // DupeStore is implemented by bases that can keep the tosser's duplicate

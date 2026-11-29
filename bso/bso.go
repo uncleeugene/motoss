@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"uncleeugene.kz/motoss/ftn"
-	"uncleeugene.kz/motoss/pkt"
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/pkt"
 )
 
 // Flavor is the priority of outbound mail.

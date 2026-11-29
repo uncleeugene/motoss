@@ -10,10 +10,10 @@ import (
 
 	"github.com/urfave/cli/v2"
 
-	"uncleeugene.kz/motoss/hptimport"
-	"uncleeugene.kz/motoss/msgbase"
-	"uncleeugene.kz/motoss/squishimport"
-	"uncleeugene.kz/motoss/toss"
+	"github.com/uncleeugene/motoss/hptimport"
+	"github.com/uncleeugene/motoss/msgbase"
+	"github.com/uncleeugene/motoss/squishimport"
+	"github.com/uncleeugene/motoss/toss"
 )
 
 func importSquishCommand() *cli.Command {

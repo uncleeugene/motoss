@@ -1,4 +1,4 @@
-module uncleeugene.kz/motoss
+module github.com/uncleeugene/motoss
 
 go 1.25.6
 

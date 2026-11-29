@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"uncleeugene.kz/motoss/squish"
+	"github.com/uncleeugene/motoss/squish"
 )
 
 const (

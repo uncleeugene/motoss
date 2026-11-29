@@ -3,7 +3,7 @@ package sqlitebase
 import (
 	"time"
 
-	"uncleeugene.kz/motoss/msgbase"
+	"github.com/uncleeugene/motoss/msgbase"
 )
 
 // Rows mirror the spec's tables column for column. Times are INTEGER Unix

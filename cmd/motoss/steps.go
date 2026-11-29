@@ -11,9 +11,9 @@ import (
 
 	"github.com/urfave/cli/v2"
 
-	"uncleeugene.kz/motoss/config"
-	"uncleeugene.kz/motoss/msgbase/sqlitebase"
-	"uncleeugene.kz/motoss/toss"
+	"github.com/uncleeugene/motoss/config"
+	"github.com/uncleeugene/motoss/msgbase/sqlitebase"
+	"github.com/uncleeugene/motoss/toss"
 )
 
 // A step is one stage of mail processing. Steps are commands of their

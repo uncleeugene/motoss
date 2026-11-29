@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"uncleeugene.kz/motoss/ftn"
+	"github.com/uncleeugene/motoss/ftn"
 )
 
 // HeaderSize is the size of every packet header type this package handles.

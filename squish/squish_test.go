@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"uncleeugene.kz/motoss/ftn"
-	. "uncleeugene.kz/motoss/squish"
-	"uncleeugene.kz/motoss/squish/squishtest"
+	"github.com/uncleeugene/motoss/ftn"
+	. "github.com/uncleeugene/motoss/squish"
+	"github.com/uncleeugene/motoss/squish/squishtest"
 )
 
 var day = time.Date(2026, 11, 1, 12, 0, 0, 0, time.Local)

@@ -17,7 +17,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"uncleeugene.kz/motoss/msgbase"
+	"github.com/uncleeugene/motoss/msgbase"
 )
 
 const (

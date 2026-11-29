@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"uncleeugene.kz/motoss/ftn"
-	"uncleeugene.kz/motoss/pkt"
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/pkt"
 )
 
 func addr(s string) ftn.Addr {

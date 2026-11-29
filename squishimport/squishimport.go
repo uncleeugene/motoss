@@ -11,9 +11,9 @@ import (
 
 	"golang.org/x/text/encoding/charmap"
 
-	"uncleeugene.kz/motoss/msgbase"
-	"uncleeugene.kz/motoss/pkt"
-	"uncleeugene.kz/motoss/squish"
+	"github.com/uncleeugene/motoss/msgbase"
+	"github.com/uncleeugene/motoss/pkt"
+	"github.com/uncleeugene/motoss/squish"
 )
 
 // Options for Import.

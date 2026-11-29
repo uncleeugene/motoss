@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"uncleeugene.kz/motoss/pkt"
+	"github.com/uncleeugene/motoss/pkt"
 )
 
 // realTexts returns the texts (AREA line removed) of the messages in the

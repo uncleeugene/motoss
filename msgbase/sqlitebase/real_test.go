@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"uncleeugene.kz/motoss/msgbase"
-	"uncleeugene.kz/motoss/pkt"
+	"github.com/uncleeugene/motoss/msgbase"
+	"github.com/uncleeugene/motoss/pkt"
 )
 
 type packed struct {

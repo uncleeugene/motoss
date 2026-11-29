@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"uncleeugene.kz/motoss/ftn"
+	"github.com/uncleeugene/motoss/ftn"
 )
 
 // NetmailAddrs works out the full origin and destination of a netmail

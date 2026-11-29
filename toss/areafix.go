@@ -10,10 +10,10 @@ import (
 
 	"golang.org/x/text/encoding/charmap"
 
-	"uncleeugene.kz/motoss/areafix"
-	"uncleeugene.kz/motoss/ftn"
-	"uncleeugene.kz/motoss/msgbase"
-	"uncleeugene.kz/motoss/msgtext"
+	"github.com/uncleeugene/motoss/areafix"
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/msgbase"
+	"github.com/uncleeugene/motoss/msgtext"
 )
 
 // Change is a change the tosser made to the configuration.

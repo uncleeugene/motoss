@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"uncleeugene.kz/motoss/ftn"
+	"github.com/uncleeugene/motoss/ftn"
 )
 
 func addr(s string) ftn.Addr {

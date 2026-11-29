@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"uncleeugene.kz/motoss/pkt"
+	"github.com/uncleeugene/motoss/pkt"
 )
 
 func TestFromPackedNetmail(t *testing.T) {

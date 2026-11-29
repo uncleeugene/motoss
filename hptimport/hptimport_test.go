@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"uncleeugene.kz/motoss/config"
+	"github.com/uncleeugene/motoss/config"
 )
 
 func TestTokens(t *testing.T) {

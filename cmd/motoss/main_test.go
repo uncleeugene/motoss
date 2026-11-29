@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"uncleeugene.kz/motoss/squish/squishtest"
+	"github.com/uncleeugene/motoss/squish/squishtest"
 )
 
 // setup writes a configuration whose paths are all under a temporary

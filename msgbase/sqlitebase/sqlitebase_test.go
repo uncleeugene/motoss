@@ -13,7 +13,7 @@ import (
 
 	_ "github.com/glebarez/go-sqlite"
 
-	"uncleeugene.kz/motoss/msgbase"
+	"github.com/uncleeugene/motoss/msgbase"
 )
 
 func newBase(t *testing.T) (*Base, string) {

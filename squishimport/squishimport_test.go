@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"uncleeugene.kz/motoss/msgbase"
-	"uncleeugene.kz/motoss/msgbase/sqlitebase"
-	"uncleeugene.kz/motoss/squish"
-	"uncleeugene.kz/motoss/squish/squishtest"
+	"github.com/uncleeugene/motoss/msgbase"
+	"github.com/uncleeugene/motoss/msgbase/sqlitebase"
+	"github.com/uncleeugene/motoss/squish"
+	"github.com/uncleeugene/motoss/squish/squishtest"
 )
 
 const sysop = "Eugene Erokhin"

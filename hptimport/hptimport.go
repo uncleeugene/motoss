@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/text/encoding/charmap"
 
-	"uncleeugene.kz/motoss/bso"
-	"uncleeugene.kz/motoss/config"
-	"uncleeugene.kz/motoss/ftn"
+	"github.com/uncleeugene/motoss/bso"
+	"github.com/uncleeugene/motoss/config"
+	"github.com/uncleeugene/motoss/ftn"
 )
 
 // Options for Import.

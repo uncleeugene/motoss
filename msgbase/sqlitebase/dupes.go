@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"uncleeugene.kz/motoss/msgbase"
+	"github.com/uncleeugene/motoss/msgbase"
 )
 
 // The duplicate history is the tosser's private data (spec Section 9), in

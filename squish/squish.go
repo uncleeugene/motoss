@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"uncleeugene.kz/motoss/ftn"
+	"github.com/uncleeugene/motoss/ftn"
 )
 
 const (

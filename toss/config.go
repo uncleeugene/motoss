@@ -8,10 +8,10 @@ import (
 	"regexp"
 	"strings"
 
-	"uncleeugene.kz/motoss/bso"
-	"uncleeugene.kz/motoss/ftn"
-	"uncleeugene.kz/motoss/msgbase"
-	"uncleeugene.kz/motoss/msgtext"
+	"github.com/uncleeugene/motoss/bso"
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/msgbase"
+	"github.com/uncleeugene/motoss/msgtext"
 )
 
 // DupeAction is what happens to a duplicate.

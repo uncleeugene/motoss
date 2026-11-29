@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"uncleeugene.kz/motoss/ftn"
-	"uncleeugene.kz/motoss/msgtext"
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/msgtext"
 )
 
 func afixRequest(pw string, lines ...string) pm {

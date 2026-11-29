@@ -3,8 +3,8 @@ package msgbase
 import (
 	"time"
 
-	"uncleeugene.kz/motoss/msgtext"
-	"uncleeugene.kz/motoss/pkt"
+	"github.com/uncleeugene/motoss/msgtext"
+	"github.com/uncleeugene/motoss/pkt"
 )
 
 // Packed is the result of FromPacked.

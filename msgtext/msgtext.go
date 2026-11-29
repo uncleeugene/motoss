@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"strings"
 
-	"uncleeugene.kz/motoss/ftn"
+	"github.com/uncleeugene/motoss/ftn"
 )
 
 // Kind classifies a line.

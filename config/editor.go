@@ -9,8 +9,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"uncleeugene.kz/motoss/ftn"
-	"uncleeugene.kz/motoss/toss"
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/toss"
 )
 
 // Edit is a change the tosser makes to the configuration: a link

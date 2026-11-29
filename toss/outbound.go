@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strings"
 
-	"uncleeugene.kz/motoss/bso"
-	"uncleeugene.kz/motoss/bundle"
-	"uncleeugene.kz/motoss/ftn"
-	"uncleeugene.kz/motoss/pkt"
+	"github.com/uncleeugene/motoss/bso"
+	"github.com/uncleeugene/motoss/bundle"
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/pkt"
 )
 
 // outbox collects outgoing messages per link, kind ("e" echomail, "n"
