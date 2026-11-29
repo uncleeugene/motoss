@@ -656,3 +656,30 @@ func TestLocalCrashAndPurge(t *testing.T) {
 		t.Errorf("after purge: %d messages, purged %d", e.count("RU.HOME"), st.Purged)
 	}
 }
+
+// A passthrough area forwards echomail and checks it for duplicates but
+// does not store it, and is not in the message base.
+func TestPassthrough(t *testing.T) {
+	e := newEnv(t, "pw444")
+	e.ts.cfg.Areas = append(e.ts.cfg.Areas, Area{Tag: "fido.pass", Kind: msgbase.Echo, Passthrough: true,
+		Links: addrs("2:5083/444", "2:5083/85.1", "2:5083/85.2"), DupeCheck: DupeMove, DupeHistory: 14})
+	msg := pm{area: "FIDO.PASS", from: "A", to: "All", subj: "s", text: echoText("2:5083/444 1", "hi", "5083/444", "5083/444")}
+	e.packet(e.cfg.SecureInbound, "2:5083/444", "pw444", msg)
+	st := e.run()
+	if st.Passthrough != 1 || st.Stored != 0 || st.Forwarded != 2 {
+		t.Fatalf("stats %+v", st)
+	}
+	if _, err := e.base.Area("FIDO.PASS"); err == nil {
+		t.Error("passthrough area is in the message base")
+	}
+	for _, pt := range []string{"2:5083/85.1", "2:5083/85.2"} {
+		if m, _ := e.outbound(addr(pt)); len(m) != 1 {
+			t.Errorf("%s got %d", pt, len(m))
+		}
+	}
+	// Still checked for duplicates.
+	e.packet(e.cfg.SecureInbound, "2:5083/444", "pw444", msg)
+	if st := e.run(); st.Dupes != 1 || st.Forwarded != 0 {
+		t.Errorf("duplicate through passthrough: %+v", st)
+	}
+}

@@ -112,6 +112,9 @@ type Area struct {
 	MaxMessages int
 	// AKA is the address used in the area (default: the main address).
 	AKA ftn.Addr
+	// Passthrough areas are forwarded to their links and checked for
+	// duplicates but not stored (hpt: "passthrough" instead of a path).
+	Passthrough bool
 }
 
 // Route sends netmail for addresses matching one of Patterns via a link.

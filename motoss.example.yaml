@@ -1,0 +1,278 @@
+# motoss configuration example
+# ============================
+#
+# Every option is shown here with a comment. Options marked "optional" can
+# be left out; their default is given. Copy this file to motoss.yaml and
+# adapt it, or convert an existing hpt configuration:
+#
+#     motoss import-hpt --charset CP866 -o motoss.yaml /etc/ftn/husky.cfg
+#
+# Check a configuration with:  motoss check -c motoss.yaml
+# Toss mail with:              motoss toss  -c motoss.yaml
+#
+# FTN addresses are written zone:net/node or zone:net/node.point
+# ("2:5083/85", "2:5083/85.1"). Area tags are case-insensitive.
+#
+# motoss rewrites this file itself in two cases, keeping your comments:
+# when a link subscribes or unsubscribes through areafix, and when an area
+# is created from incoming echomail (see links: autocreate).
+#
+# The file contains passwords: keep it readable by its owner only
+# (chmod 600 motoss.yaml).
+
+# -----------------------------------------------------------------------------
+# This system
+# -----------------------------------------------------------------------------
+system:
+  # Optional. Shown in replies and logs.
+  name: Jazz Station
+  sysop: Eugene Erokhin
+  location: Almaty, Kazakhstan
+  # Required. The addresses (AKAs) of this system; the first is the main
+  # one, used wherever no other address is chosen. Mail addressed to any of
+  # them is mail for this system.
+  addresses:
+    - 2:5083/85
+
+# -----------------------------------------------------------------------------
+# Directories and files
+# -----------------------------------------------------------------------------
+# All required except log_file. Use the same directories as the mailer
+# (momail): it puts received files in the inbounds and sends from the
+# outbound.
+paths:
+  # Files from links that authenticated with a password. Only packets from
+  # here are trusted for echomail.
+  secure_inbound: /home/ftn/.run/inbound
+  # Files from unknown or unauthenticated systems. Netmail from here is
+  # accepted; echomail goes to the bad area.
+  insecure_inbound: /home/ftn/.run/inbound/unprotected
+  # Where bundles are unpacked before tossing. Packets left here by an
+  # interrupted run are tossed first next time.
+  temp_inbound: /home/ftn/.run/inbound/temp
+  # The Binkley-style outbound of the default zone (the zone of the main
+  # address). Other zones are its siblings: outbound.001, outbound.002...
+  outbound: /home/ftn/.run/outbound/outbound
+  # Where outgoing packets wait before they are packed into the outbound
+  # (for instance while the mailer is in a session with the link).
+  temp_outbound: /home/ftn/.run/outbound/temp
+  # The message base (SQLite). Created on first use. Editors such as
+  # gossiped read and write it directly.
+  message_base: /home/ftn/.data/mail/msgbase.sqlite
+  # Optional. motoss logs to the screen and appends to this file.
+  log_file: /home/ftn/.data/logs/motoss.log
+
+# -----------------------------------------------------------------------------
+# Special areas
+# -----------------------------------------------------------------------------
+# Created in the message base automatically.
+special_areas:
+  # Required. Netmail for this system, and the netmail written here.
+  netmail: NETMAIL
+  # Required. Messages that could not be placed (unknown area, insecure
+  # packet, link not subscribed...), each with the reason.
+  bad: BAD
+  # Optional. Duplicates, when an area's dupe_check is "move".
+  dupe: DUPE
+
+# -----------------------------------------------------------------------------
+# Carbon copies (optional)
+# -----------------------------------------------------------------------------
+# Echomail addressed to one of these names is also copied into an area of
+# its own, so you see the messages written to you in one place
+# (hpt: carbonto / carboncopy).
+carbon_copy:
+  to:
+    - Eugene Erokhin
+  area: 1.MY.MAIL     # must be one of the areas below
+
+# -----------------------------------------------------------------------------
+# Packing (optional)
+# -----------------------------------------------------------------------------
+packing:
+  # A new ArcMail bundle is started when the current one reaches this size.
+  # Default 500.
+  bundle_size_kb: 500
+  # An outgoing packet is closed when it reaches this size. Default 256.
+  packet_size_kb: 256
+
+# -----------------------------------------------------------------------------
+# Defaults for links (optional)
+# -----------------------------------------------------------------------------
+# Every link gets these settings unless it sets them itself
+# (hpt: linkdefaults).
+link_defaults:
+  # The address used towards links. Default: the main address.
+  our_aka: 2:5083/85
+  # How echomail and netmail for links are queued for the mailer:
+  # normal, hold (wait for the link to call), crash (call now) or direct.
+  # Default: normal.
+  echo_flavor: normal
+  netmail_flavor: normal
+  # Accept packets without a password from a link that has one, when they
+  # arrive in the secure inbound (the session was authenticated). Some
+  # tossers never put the password in packets. Default: false.
+  allow_empty_pkt_password: true
+  # Create an area when echomail for an unknown area arrives from the link,
+  # and subscribe the link to it. Use it for uplinks. Default: false.
+  autocreate: false
+  # The settings of areas created that way (same keys as area_defaults).
+  autocreate_area:
+    group: FIDO
+    dupe_check: del
+    dupe_history_days: 14
+  # The area groups a link may subscribe to through areafix. Empty: all
+  # groups.
+  groups:
+    - FIDO
+
+# -----------------------------------------------------------------------------
+# Defaults for areas (optional)
+# -----------------------------------------------------------------------------
+# Every area gets these settings unless it sets them itself.
+area_defaults:
+  # A free-form group name. Links see and subscribe to the groups in their
+  # "groups" list.
+  group: FIDO
+  # The character set of messages that do not name one (no CHRS kludge).
+  # Editors use it to display them. Usually CP866 in Russian-speaking
+  # networks. Default: none (left to the editor).
+  charset: CP866
+  # What to do with duplicates: off (keep them), del (drop them) or move
+  # (put them in the dupe area). Default: move.
+  dupe_check: del
+  # How many days a message is remembered for duplicate checking.
+  # Default: 14.
+  dupe_history_days: 14
+  # Remove messages older than this many days. Default: 0 (keep all).
+  purge_days: 0
+  # Keep at most this many messages per area. Default: 0 (no limit).
+  max_messages: 0
+  # The address used in the area: in SEEN-BY and PATH, and for messages
+  # written here. Default: the main address.
+  aka: 2:5083/85
+
+# -----------------------------------------------------------------------------
+# Links
+# -----------------------------------------------------------------------------
+# The systems this one exchanges mail with: uplinks, downlinks and points.
+# Each takes the keys of link_defaults to override them.
+links:
+  # An uplink: sends us echomail, may create areas.
+  - address: 2:5083/444
+    # Optional. Who the link is, for the logs.
+    name: Peter Khanin
+    # The password of packets to and from the link, at most 8 characters.
+    # Packets with a wrong password are set aside (renamed .sec). Also the
+    # areafix password unless areafix_password is set. Empty: none.
+    password: secret
+    # Optional. The subject areafix requests from this link must carry.
+    # Default: the password above.
+    areafix_password: afixpw
+    autocreate: true
+    autocreate_area:
+      group: FIDO
+      charset: CP866
+      dupe_check: move
+      dupe_history_days: 14
+
+  # A second uplink, reached directly (see routes).
+  - address: 2:5083/1
+    name: Andrey Kislov
+    password: secret1
+    autocreate: true
+
+  # A point of this node: mail waits until it calls (hold).
+  - address: 2:5083/85.1
+    name: Uncle Eugene's laptop
+    password: point1
+    echo_flavor: hold
+    netmail_flavor: hold
+    allow_empty_pkt_password: false
+    groups:
+      - FIDO
+      - LOCAL
+
+# -----------------------------------------------------------------------------
+# Areas
+# -----------------------------------------------------------------------------
+# Echo areas and local areas. Each takes the keys of area_defaults to
+# override them.
+areas:
+  # An echo area with its subscribers. Echomail from one subscriber is
+  # forwarded to the others.
+  - tag: RU.HOME
+    # Optional. Shown in areafix lists and by editors.
+    description: Home and family
+    links:
+      - 2:5083/444
+      - 2:5083/85.1
+
+  # Duplicates are moved to DUPE here, and the area keeps 1000 messages.
+  - tag: 2.5083.INFO
+    dupe_check: move
+    max_messages: 1000
+    links:
+      - 2:5083/444
+      - 2:5083/1
+      - 2:5083/85.1
+
+  # A passthrough area: forwarded between its links and checked for
+  # duplicates, but not stored and not shown in editors
+  # (hpt: "passthrough" instead of a path). Echo areas only.
+  - tag: FIDONEWS
+    passthrough: true
+    links:
+      - 2:5083/444
+      - 2:5083/85.1
+
+  # A local area: never exported, for notes or the carbon copies. "type"
+  # is echo (the default) or local.
+  - tag: 1.MY.MAIL
+    type: local
+    group: LOCAL
+    dupe_check: "off"
+
+# -----------------------------------------------------------------------------
+# Netmail routing (optional)
+# -----------------------------------------------------------------------------
+# Where netmail for other systems goes. The first route with a matching
+# pattern decides, as in hpt's route lines: in the patterns * matches any
+# characters and ? one. Netmail written here and marked crash or hold goes
+# straight to its destination instead. If no route matches and the
+# destination is a link, it goes straight to that link.
+routes:
+  # Each point gets its own netmail, held until it calls.
+  - flavor: hold
+    via: 2:5083/85.1
+    to:
+      - 2:5083/85.1
+  # The points of 2:5083/1 are reached through it, directly.
+  - flavor: direct
+    via: 2:5083/1
+    to:
+      - 2:5083/1.*
+  # Everything else via the main uplink.
+  - flavor: normal
+    via: 2:5083/444
+    to:
+      - "*"
+
+# -----------------------------------------------------------------------------
+# Areafix (optional)
+# -----------------------------------------------------------------------------
+# Links manage their subscriptions by netmail to the robot: the subject is
+# their areafix password, each line a command (+AREA, -AREA, %LIST,
+# %QUERY, %UNLINKED, %HELP). Changes are saved in this file.
+areafix:
+  # The names the robot answers to. Default: AreaFix, AreaMgr.
+  names:
+    - AreaFix
+    - AreaMgr
+  # The name replies are signed with. Default: Areafix robot.
+  from_name: Areafix robot
+  # Sent for %HELP. Default: a built-in text.
+  help_file: /home/ftn/.config/areafix.hlp
+  # Also store requests in the netmail area (hpt: killrequests no).
+  # Default: false.
+  keep_requests: false

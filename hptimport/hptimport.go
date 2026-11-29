@@ -386,9 +386,7 @@ func (im *importer) area(kw string, t []string) error {
 	if kw == "localarea" {
 		a.Type = "local"
 	}
-	if strings.EqualFold(t[2], "passthrough") {
-		im.note("area %s is passthrough; motoss stores all echomail, so it is converted as a normal area", a.Tag)
-	}
+	a.Passthrough = strings.EqualFold(t[2], "passthrough")
 	im.areas = append(im.areas, a)
 	return nil
 }

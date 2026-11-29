@@ -112,6 +112,7 @@ type AreaConfig struct {
 	Tag          string   `yaml:"tag"`
 	Type         string   `yaml:"type,omitempty"` // echo (default) or local
 	Description  string   `yaml:"description,omitempty"`
+	Passthrough  bool     `yaml:"passthrough,omitempty"`
 	Links        []string `yaml:"links,omitempty"`
 	AreaSettings `yaml:",inline"`
 }
@@ -250,6 +251,10 @@ func (c *Config) Toss() (toss.Config, error) {
 		}
 		tags[strings.ToUpper(a.Tag)] = true
 		ta := c.area(what, a, fail)
+		ta.Passthrough = a.Passthrough
+		if a.Passthrough && ta.Kind != msgbase.Echo {
+			fail("%s: only echo areas can be passthrough", what)
+		}
 		for _, l := range a.Links {
 			la := parse(what+".links", l)
 			if !seen[la.String()] {

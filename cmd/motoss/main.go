@@ -128,8 +128,8 @@ func runToss(path string, out io.Writer) error {
 	}
 	start := time.Now()
 	st, err := t.Run()
-	logger.Printf("tossed %d packets: %d echomail, %d netmail; stored %d, dupes %d, bad %d; forwarded %d, routed %d, areafix %d, exported %d, purged %d (%s)",
-		st.Packets, st.Echomail, st.Netmail, st.Stored, st.Dupes, st.Bad, st.Forwarded, st.Routed, st.Areafix, st.Exported, st.Purged,
+	logger.Printf("tossed %d packets: %d echomail, %d netmail; stored %d, passthrough %d, dupes %d, bad %d; forwarded %d, routed %d, areafix %d, exported %d, purged %d (%s)",
+		st.Packets, st.Echomail, st.Netmail, st.Stored, st.Passthrough, st.Dupes, st.Bad, st.Forwarded, st.Routed, st.Areafix, st.Exported, st.Purged,
 		time.Since(start).Round(time.Millisecond))
 	for _, r := range st.Rejected {
 		logger.Printf("set aside: %s", r)

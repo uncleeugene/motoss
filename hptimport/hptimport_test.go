@@ -100,7 +100,10 @@ EchoArea 1.my.mail /m/my -b squish
 		t.Errorf("message base %q, routes %+v", c.Paths.MessageBase, c.Routes)
 	}
 	notes := strings.Join(res.Notes, "\n")
-	for _, want := range []string{"used " + filepath.Join(dir, "links.cfg"), "passthrough", "route via \"boss\"", "link option -r", "robotsarea", "fechoes.cfg not found"} {
+	if !c.EchoAreas[1].Passthrough || c.EchoAreas[0].Passthrough {
+		t.Errorf("passthrough: %+v", c.EchoAreas[:2])
+	}
+	for _, want := range []string{"used " + filepath.Join(dir, "links.cfg"), "route via \"boss\"", "link option -r", "robotsarea", "fechoes.cfg not found"} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("notes lack %q:\n%s", want, notes)
 		}

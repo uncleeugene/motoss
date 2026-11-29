@@ -21,17 +21,19 @@ import (
 
 // Stats counts what a run did.
 type Stats struct {
-	Packets   int // packets tossed
-	Echomail  int
-	Netmail   int
-	Stored    int // messages stored in the base
-	Dupes     int
-	Bad       int // messages put in the bad area (or dropped without one)
-	Forwarded int // echomail copies sent to links
-	Routed    int // netmail sent on to other systems
-	Exported  int // local messages exported
-	Purged    int // old messages removed
-	Areafix   int // areafix requests processed
+	Packets  int // packets tossed
+	Echomail int
+	Netmail  int
+	Stored   int // messages stored in the base
+	// Passthrough counts echomail forwarded without being stored.
+	Passthrough int
+	Dupes       int
+	Bad         int // messages put in the bad area (or dropped without one)
+	Forwarded   int // echomail copies sent to links
+	Routed      int // netmail sent on to other systems
+	Exported    int // local messages exported
+	Purged      int // old messages removed
+	Areafix     int // areafix requests processed
 	// Rejected lists packets set aside (renamed .bad or .sec), with why.
 	Rejected []string
 	// AutoCreated lists the areas created from incoming echomail; the
@@ -106,7 +108,9 @@ func (t *Tosser) syncAreas() error {
 		}
 	}
 	for _, a := range t.cfg.Areas {
-		want = append(want, t.baseArea(&a))
+		if !a.Passthrough { // passthrough areas are not in the message base
+			want = append(want, t.baseArea(&a))
+		}
 	}
 	return t.base.Update(func(b msgbase.Base) error {
 		for i := range want {
@@ -152,7 +156,7 @@ func (t *Tosser) Run() (*Stats, error) {
 // Purge removes old messages from the areas that have limits.
 func (t *Tosser) Purge(st *Stats) error {
 	for _, a := range t.cfg.Areas {
-		if a.PurgeDays == 0 && a.MaxMessages == 0 {
+		if a.Passthrough || (a.PurgeDays == 0 && a.MaxMessages == 0) {
 			continue
 		}
 		id, ok := t.areaIDs[strings.ToUpper(a.Tag)]
@@ -427,13 +431,17 @@ func (t *Tosser) echomail(b msgbase.Base, m *pkt.Message, conv *msgbase.Packed, 
 			}
 		}
 	}
-	msg.AreaID = t.areaIDs[strings.ToUpper(area.Tag)]
-	if err := b.Add(msg); err != nil {
-		return err
-	}
-	st.Stored++
-	if err := t.carbonCopy(b, msg); err != nil {
-		return err
+	if area.Passthrough {
+		st.Passthrough++
+	} else {
+		msg.AreaID = t.areaIDs[strings.ToUpper(area.Tag)]
+		if err := b.Add(msg); err != nil {
+			return err
+		}
+		st.Stored++
+		if err := t.carbonCopy(b, msg); err != nil {
+			return err
+		}
 	}
 	src := link.Addr
 	t.forwardEcho(area, msg.Text, m, &src, out, st)
