@@ -1,0 +1,349 @@
+// Package config reads motoss's YAML configuration and turns it into the
+// tosser's settings.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"uncleeugene.kz/motoss/bso"
+	"uncleeugene.kz/motoss/ftn"
+	"uncleeugene.kz/motoss/msgbase"
+	"uncleeugene.kz/motoss/toss"
+)
+
+// Config is the configuration file.
+type Config struct {
+	System       System        `yaml:"system"`
+	Paths        Paths         `yaml:"paths"`
+	Areas        SpecialAreas  `yaml:"special_areas"`
+	CarbonCopy   *CarbonCopy   `yaml:"carbon_copy,omitempty"`
+	Packing      Packing       `yaml:"packing,omitempty"`
+	LinkDefaults LinkSettings  `yaml:"link_defaults,omitempty"`
+	AreaDefaults AreaSettings  `yaml:"area_defaults,omitempty"`
+	Links        []LinkConfig  `yaml:"links"`
+	EchoAreas    []AreaConfig  `yaml:"areas"`
+	Routes       []RouteConfig `yaml:"routes,omitempty"`
+}
+
+type System struct {
+	Name      string   `yaml:"name,omitempty"`
+	Sysop     string   `yaml:"sysop,omitempty"`
+	Location  string   `yaml:"location,omitempty"`
+	Addresses []string `yaml:"addresses"`
+}
+
+type Paths struct {
+	SecureInbound   string `yaml:"secure_inbound"`
+	InsecureInbound string `yaml:"insecure_inbound"`
+	TempInbound     string `yaml:"temp_inbound"`
+	Outbound        string `yaml:"outbound"`
+	TempOutbound    string `yaml:"temp_outbound"`
+	MessageBase     string `yaml:"message_base"`
+	LogFile         string `yaml:"log_file,omitempty"`
+}
+
+type SpecialAreas struct {
+	Netmail string `yaml:"netmail"`
+	Bad     string `yaml:"bad"`
+	Dupe    string `yaml:"dupe"`
+}
+
+type CarbonCopy struct {
+	To   []string `yaml:"to"`
+	Area string   `yaml:"area"`
+}
+
+type Packing struct {
+	BundleSizeKB int `yaml:"bundle_size_kb,omitempty"`
+	PacketSizeKB int `yaml:"packet_size_kb,omitempty"`
+}
+
+// LinkSettings are the settings a link can have; link_defaults gives them
+// to every link that does not set them itself. Pointers tell "not set"
+// from "set to false".
+type LinkSettings struct {
+	OurAKA                string        `yaml:"our_aka,omitempty"`
+	EchoFlavor            string        `yaml:"echo_flavor,omitempty"`
+	NetmailFlavor         string        `yaml:"netmail_flavor,omitempty"`
+	AllowEmptyPktPassword *bool         `yaml:"allow_empty_pkt_password,omitempty"`
+	AutoCreate            *bool         `yaml:"autocreate,omitempty"`
+	AutoCreateArea        *AreaSettings `yaml:"autocreate_area,omitempty"`
+	Groups                []string      `yaml:"groups,omitempty"`
+}
+
+type LinkConfig struct {
+	Address string `yaml:"address"`
+	Name    string `yaml:"name,omitempty"`
+	// Password protects sessions and packets.
+	Password string `yaml:"password,omitempty"`
+	// AreafixPassword is for areafix requests (when that is implemented).
+	AreafixPassword string `yaml:"areafix_password,omitempty"`
+	LinkSettings    `yaml:",inline"`
+}
+
+// AreaSettings are the settings an area can have; area_defaults gives them
+// to every area that does not set them itself.
+type AreaSettings struct {
+	Group       string `yaml:"group,omitempty"`
+	Charset     string `yaml:"charset,omitempty"`
+	DupeCheck   string `yaml:"dupe_check,omitempty"`
+	DupeHistory int    `yaml:"dupe_history_days,omitempty"`
+	PurgeDays   int    `yaml:"purge_days,omitempty"`
+	MaxMessages int    `yaml:"max_messages,omitempty"`
+	AKA         string `yaml:"aka,omitempty"`
+}
+
+type AreaConfig struct {
+	Tag          string   `yaml:"tag"`
+	Type         string   `yaml:"type,omitempty"` // echo (default) or local
+	Description  string   `yaml:"description,omitempty"`
+	Links        []string `yaml:"links,omitempty"`
+	AreaSettings `yaml:",inline"`
+}
+
+type RouteConfig struct {
+	Flavor string   `yaml:"flavor"`
+	Via    string   `yaml:"via"`
+	To     []string `yaml:"to"`
+}
+
+// Load reads and validates a configuration file.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(data)
+}
+
+// Parse reads and validates a configuration. Unknown keys are errors, so
+// that typos do not go unnoticed.
+func Parse(data []byte) (*Config, error) {
+	var c Config
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	if _, err := c.Toss(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// Marshal writes the configuration as YAML.
+func (c *Config) Marshal() ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(c); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), enc.Close()
+}
+
+// Toss validates the configuration and returns the tosser's settings. It
+// reports all problems at once.
+func (c *Config) Toss() (toss.Config, error) {
+	var errs []error
+	fail := func(format string, a ...any) { errs = append(errs, fmt.Errorf("config: "+format, a...)) }
+	parse := func(what, s string) ftn.Addr {
+		a, err := ftn.ParseAddr(s)
+		if err != nil {
+			fail("%s: %v", what, err)
+		}
+		return a
+	}
+	flavor := func(what, s string) bso.Flavor {
+		f, err := bso.ParseFlavor(s)
+		if err != nil {
+			fail("%s: %v", what, err)
+		}
+		return f
+	}
+
+	tc := toss.Config{
+		SecureInbound: c.Paths.SecureInbound, InsecureInbound: c.Paths.InsecureInbound,
+		TempInbound: c.Paths.TempInbound, Outbound: c.Paths.Outbound, TempOutbound: c.Paths.TempOutbound,
+		NetmailArea: c.Areas.Netmail, BadArea: c.Areas.Bad, DupeArea: c.Areas.Dupe,
+		BundleSize: int64(c.Packing.BundleSizeKB) << 10, PacketSize: int64(c.Packing.PacketSizeKB) << 10,
+	}
+	if len(c.System.Addresses) == 0 {
+		fail("system.addresses: at least one address is needed")
+	}
+	for _, s := range c.System.Addresses {
+		tc.Addresses = append(tc.Addresses, parse("system.addresses", s))
+	}
+	for name, p := range map[string]string{"secure_inbound": c.Paths.SecureInbound, "insecure_inbound": c.Paths.InsecureInbound,
+		"temp_inbound": c.Paths.TempInbound, "outbound": c.Paths.Outbound, "temp_outbound": c.Paths.TempOutbound, "message_base": c.Paths.MessageBase} {
+		if p == "" {
+			fail("paths.%s is not set", name)
+		}
+	}
+	if c.Areas.Netmail == "" || c.Areas.Bad == "" {
+		fail("special_areas: netmail and bad are needed")
+	}
+	if c.CarbonCopy != nil {
+		tc.CarbonTo, tc.CarbonArea = c.CarbonCopy.To, c.CarbonCopy.Area
+	}
+
+	seen := map[string]bool{}
+	for i, l := range c.Links {
+		what := fmt.Sprintf("links[%d] (%s)", i, l.Address)
+		s := mergeLink(l.LinkSettings, c.LinkDefaults)
+		tl := toss.Link{
+			Addr: parse(what+".address", l.Address), Password: l.Password,
+			AllowEmptyPktPwd: s.AllowEmptyPktPassword != nil && *s.AllowEmptyPktPassword,
+			AutoCreate:       s.AutoCreate != nil && *s.AutoCreate,
+			EchoFlavor:       flavor(what+".echo_flavor", s.EchoFlavor),
+			NetFlavor:        flavor(what+".netmail_flavor", s.NetmailFlavor),
+		}
+		if len(l.Password) > 8 {
+			fail("%s: packet passwords have at most 8 characters", what)
+		}
+		if s.OurAKA != "" {
+			tl.OurAKA = parse(what+".our_aka", s.OurAKA)
+		}
+		if s.AutoCreateArea != nil {
+			tl.AutoCreateArea = c.area(what+".autocreate_area", AreaConfig{AreaSettings: *s.AutoCreateArea}, fail)
+		}
+		if seen[tl.Addr.String()] {
+			fail("%s: the address is used by another link", what)
+		}
+		seen[tl.Addr.String()] = true
+		tc.Links = append(tc.Links, tl)
+	}
+
+	tags := map[string]bool{}
+	for _, t := range []string{c.Areas.Netmail, c.Areas.Bad, c.Areas.Dupe} {
+		if t != "" {
+			tags[strings.ToUpper(t)] = true
+		}
+	}
+	for i, a := range c.EchoAreas {
+		what := fmt.Sprintf("areas[%d] (%s)", i, a.Tag)
+		if a.Tag == "" {
+			fail("%s: no tag", what)
+		}
+		if tags[strings.ToUpper(a.Tag)] {
+			fail("%s: the tag is used twice", what)
+		}
+		tags[strings.ToUpper(a.Tag)] = true
+		ta := c.area(what, a, fail)
+		for _, l := range a.Links {
+			la := parse(what+".links", l)
+			if !seen[la.String()] {
+				fail("%s: %s is not a link", what, l)
+			}
+			ta.Links = append(ta.Links, la)
+		}
+		tc.Areas = append(tc.Areas, ta)
+	}
+	if tc.CarbonArea != "" && !tags[strings.ToUpper(tc.CarbonArea)] {
+		fail("carbon_copy.area %s is not an area", tc.CarbonArea)
+	}
+
+	for i, r := range c.Routes {
+		what := fmt.Sprintf("routes[%d]", i)
+		via := parse(what+".via", r.Via)
+		if !seen[via.String()] {
+			fail("%s: via %s is not a link", what, r.Via)
+		}
+		if len(r.To) == 0 {
+			fail("%s: no destinations (to)", what)
+		}
+		tc.Routes = append(tc.Routes, toss.Route{Flavor: flavor(what+".flavor", r.Flavor), Via: via, Patterns: r.To})
+	}
+	return tc, errors.Join(errs...)
+}
+
+func (c *Config) area(what string, a AreaConfig, fail func(string, ...any)) toss.Area {
+	s := mergeArea(a.AreaSettings, c.AreaDefaults)
+	ta := toss.Area{
+		Tag: a.Tag, Description: a.Description, Group: s.Group, Charset: strings.ToUpper(s.Charset),
+		DupeHistory: s.DupeHistory, PurgeDays: s.PurgeDays, MaxMessages: s.MaxMessages,
+	}
+	switch strings.ToLower(a.Type) {
+	case "", "echo":
+		ta.Kind = msgbase.Echo
+	case "local":
+		ta.Kind = msgbase.Local
+	default:
+		fail("%s: type must be echo or local", what)
+	}
+	switch strings.ToLower(s.DupeCheck) {
+	case "":
+	case "off":
+		ta.DupeCheck = toss.DupeOff
+	case "del", "delete":
+		ta.DupeCheck = toss.DupeDelete
+	case "move":
+		ta.DupeCheck = toss.DupeMove
+	default:
+		fail("%s: dupe_check must be off, del or move", what)
+	}
+	if s.AKA != "" {
+		a, err := ftn.ParseAddr(s.AKA)
+		if err != nil {
+			fail("%s.aka: %v", what, err)
+		}
+		ta.AKA = a
+	}
+	return ta
+}
+
+func mergeLink(s, d LinkSettings) LinkSettings {
+	if s.OurAKA == "" {
+		s.OurAKA = d.OurAKA
+	}
+	if s.EchoFlavor == "" {
+		s.EchoFlavor = d.EchoFlavor
+	}
+	if s.NetmailFlavor == "" {
+		s.NetmailFlavor = d.NetmailFlavor
+	}
+	if s.AllowEmptyPktPassword == nil {
+		s.AllowEmptyPktPassword = d.AllowEmptyPktPassword
+	}
+	if s.AutoCreate == nil {
+		s.AutoCreate = d.AutoCreate
+	}
+	if s.AutoCreateArea == nil {
+		s.AutoCreateArea = d.AutoCreateArea
+	}
+	if s.Groups == nil {
+		s.Groups = d.Groups
+	}
+	return s
+}
+
+func mergeArea(s, d AreaSettings) AreaSettings {
+	if s.Group == "" {
+		s.Group = d.Group
+	}
+	if s.Charset == "" {
+		s.Charset = d.Charset
+	}
+	if s.DupeCheck == "" {
+		s.DupeCheck = d.DupeCheck
+	}
+	if s.DupeHistory == 0 {
+		s.DupeHistory = d.DupeHistory
+	}
+	if s.PurgeDays == 0 {
+		s.PurgeDays = d.PurgeDays
+	}
+	if s.MaxMessages == 0 {
+		s.MaxMessages = d.MaxMessages
+	}
+	if s.AKA == "" {
+		s.AKA = d.AKA
+	}
+	return s
+}

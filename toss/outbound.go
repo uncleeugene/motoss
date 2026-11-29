@@ -154,10 +154,17 @@ func (t *Tosser) Pack(st *Stats) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		a := addrs[k]
+		items := byLink[k]
 		link := t.cfg.link(a)
 		if link == nil {
-			st.Warnings = append(st.Warnings, fmt.Sprintf("packets for %s, which is no longer a link, stay in %s", a, t.cfg.TempOutbound))
-			continue
+			// Netmail may go to systems that are not links (crash and hold
+			// mail is delivered directly); echomail only goes to links.
+			for _, it := range items {
+				if it.kind == "e" {
+					st.Warnings = append(st.Warnings, fmt.Sprintf("echomail for %s, which is not a link, stays in %s", a, t.cfg.TempOutbound))
+				}
+			}
+			link = &Link{Addr: a}
 		}
 		unlock, err := t.ob.Lock(a)
 		if errors.Is(err, bso.ErrBusy) {
@@ -167,12 +174,13 @@ func (t *Tosser) Pack(st *Stats) error {
 		if err != nil {
 			return err
 		}
-		items := byLink[k]
 		sort.Slice(items, func(i, j int) bool { return items[i].path < items[j].path })
 		var echo []string
 		for _, it := range items {
 			if it.kind == "e" {
-				echo = append(echo, it.path)
+				if t.cfg.link(a) != nil {
+					echo = append(echo, it.path)
+				}
 				continue
 			}
 			if err := t.packNetmail(a, it.flavor, it.path); err != nil {

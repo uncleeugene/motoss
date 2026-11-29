@@ -1,0 +1,575 @@
+// Package hptimport converts an hpt (Husky fidoconfig) configuration into
+// motoss's YAML configuration.
+package hptimport
+
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/charmap"
+
+	"uncleeugene.kz/motoss/bso"
+	"uncleeugene.kz/motoss/config"
+	"uncleeugene.kz/motoss/ftn"
+)
+
+// Options for Import.
+type Options struct {
+	// Charset is the default character set of areas (hpt has no setting
+	// for it), e.g. "CP866". Empty leaves it to readers.
+	Charset string
+	// ConfigCharset decodes non-UTF-8 text in the hpt files (default
+	// CP866).
+	ConfigCharset *charmap.Charmap
+}
+
+// Result is a converted configuration and what could not be converted.
+type Result struct {
+	Config *config.Config
+	// Notes explain settings that were not converted or were changed. They
+	// never contain values from the hpt files (which can be passwords).
+	Notes []string
+	// Files lists the hpt files read.
+	Files []string
+}
+
+type importer struct {
+	opts     Options
+	res      *Result
+	cfg      *config.Config
+	ignored  map[string]int
+	baseDir  string
+	defaults *config.LinkSettings
+	cur      *linkState
+	links    []*linkState
+	areas    []config.AreaConfig
+	inBlock  bool
+	msgbase  string
+	logdir   string
+	visiting map[string]bool
+}
+
+type linkState struct {
+	cfg      config.LinkConfig
+	settings config.LinkSettings // after the defaults in force when it was defined
+	pktpwd   string
+}
+
+// Import reads the hpt configuration at path (following includes) and
+// converts it.
+func Import(path string, opts Options) (*Result, error) {
+	if opts.ConfigCharset == nil {
+		opts.ConfigCharset = charmap.CodePage866
+	}
+	im := &importer{
+		opts:     opts,
+		res:      &Result{},
+		cfg:      &config.Config{},
+		ignored:  map[string]int{},
+		baseDir:  filepath.Dir(path),
+		visiting: map[string]bool{},
+	}
+	if err := im.file(path); err != nil {
+		return nil, err
+	}
+	im.finish()
+	return im.res, nil
+}
+
+func (im *importer) note(format string, a ...any) {
+	im.res.Notes = append(im.res.Notes, fmt.Sprintf(format, a...))
+}
+
+// file reads one file. An include whose path does not exist (the
+// configuration was copied from another machine) is looked for next to the
+// main file.
+func (im *importer) file(path string) error {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		alt := filepath.Join(im.baseDir, filepath.Base(path))
+		if _, err := os.Stat(alt); err == nil {
+			im.note("include %s not found; used %s", path, alt)
+			path = alt
+		}
+	}
+	if im.visiting[path] {
+		return fmt.Errorf("hptimport: %s includes itself", path)
+	}
+	im.visiting[path] = true
+	defer delete(im.visiting, path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if len(im.res.Files) > 0 && os.IsNotExist(err) {
+			im.note("include %s not found; skipped", path)
+			return nil
+		}
+		return fmt.Errorf("hptimport: %w", err)
+	}
+	im.res.Files = append(im.res.Files, path)
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for n := 1; sc.Scan(); n++ {
+		line := sc.Text()
+		if !utf8.ValidString(line) {
+			if s, err := im.opts.ConfigCharset.NewDecoder().String(line); err == nil {
+				line = s
+			}
+		}
+		if err := im.line(tokens(line)); err != nil {
+			return fmt.Errorf("hptimport: %s:%d: %w", path, n, err)
+		}
+	}
+	return sc.Err()
+}
+
+// tokens splits a line into words, keeping "quoted strings" together and
+// dropping a comment that starts with #.
+func tokens(line string) []string {
+	var out []string
+	var cur strings.Builder
+	inQuote, has := false, false
+	for _, r := range strings.TrimSpace(line) {
+		switch {
+		case r == '"':
+			inQuote, has = !inQuote, true
+		case !inQuote && (r == ' ' || r == '\t'):
+			if has {
+				out = append(out, cur.String())
+				cur.Reset()
+				has = false
+			}
+		case !inQuote && r == '#' && !has:
+			if has {
+				out = append(out, cur.String())
+			}
+			return out
+		default:
+			cur.WriteRune(r)
+			has = true
+		}
+	}
+	if has {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+func rest(t []string) string { return strings.Join(t[1:], " ") }
+
+func onOff(v string) bool {
+	switch strings.ToLower(v) {
+	case "on", "yes", "1", "secure", "true":
+		return true
+	}
+	return false
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func (im *importer) line(t []string) error {
+	if len(t) == 0 {
+		return nil
+	}
+	kw := strings.ToLower(t[0])
+	arg := ""
+	if len(t) > 1 {
+		arg = t[1]
+	}
+	// Settings that belong to the current link (or to linkdefaults).
+	if im.inBlock || im.cur != nil {
+		if handled, err := im.linkLine(kw, t); handled || err != nil {
+			return err
+		}
+	}
+	switch kw {
+	case "version", "defaultzone", "echotosslog", "importlog", "dupehistorydir":
+		// Not needed: motoss keeps duplicate history in the message base.
+	case "name":
+		im.cfg.System.Name = rest(t)
+	case "location":
+		im.cfg.System.Location = rest(t)
+	case "sysop":
+		im.cfg.System.Sysop = rest(t)
+	case "address":
+		im.cfg.System.Addresses = append(im.cfg.System.Addresses, arg)
+	case "outbound":
+		im.cfg.Paths.Outbound = arg
+	case "tempoutbound":
+		im.cfg.Paths.TempOutbound = arg
+	case "inbound":
+		im.cfg.Paths.InsecureInbound = arg
+	case "protinbound":
+		im.cfg.Paths.SecureInbound = arg
+	case "tempinbound":
+		im.cfg.Paths.TempInbound = arg
+	case "msgbasedir":
+		im.msgbase = arg
+	case "logfiledir":
+		im.logdir = arg
+	case "include":
+		return im.file(arg)
+	case "carbonto":
+		if im.cfg.CarbonCopy == nil {
+			im.cfg.CarbonCopy = &config.CarbonCopy{}
+		}
+		im.cfg.CarbonCopy.To = append(im.cfg.CarbonCopy.To, rest(t))
+	case "carboncopy":
+		if im.cfg.CarbonCopy == nil {
+			im.cfg.CarbonCopy = &config.CarbonCopy{}
+		}
+		im.cfg.CarbonCopy.Area = arg
+	case "netmailarea":
+		if im.cfg.Areas.Netmail != "" {
+			im.note("more than one netmail area; %s is the main one, %s is not converted", im.cfg.Areas.Netmail, arg)
+		} else {
+			im.cfg.Areas.Netmail = arg
+		}
+	case "badarea":
+		im.cfg.Areas.Bad = arg
+	case "dupearea":
+		im.cfg.Areas.Dupe = arg
+	case "echoarea", "localarea":
+		return im.area(kw, t)
+	case "linkdefaults":
+		switch strings.ToLower(arg) {
+		case "begin":
+			im.inBlock, im.cur = true, nil
+			if im.defaults == nil {
+				im.defaults = &config.LinkSettings{}
+			}
+		case "end":
+			im.inBlock = false
+		case "destroy":
+			im.defaults = nil
+		}
+	case "link":
+		im.inBlock = false
+		ls := &linkState{cfg: config.LinkConfig{Name: rest(t)}}
+		if im.defaults != nil {
+			ls.settings = *im.defaults
+			ls.settings.AutoCreateArea = cloneArea(im.defaults.AutoCreateArea)
+			ls.settings.Groups = append([]string(nil), im.defaults.Groups...)
+		}
+		im.cur = ls
+		im.links = append(im.links, ls)
+	case "route", "routemail":
+		return im.route(t)
+	case "pack":
+		if len(t) < 2 || !strings.EqualFold(arg, "zip") {
+			im.note("packer %q is not supported; motoss packs ZIP bundles only", arg)
+		}
+	case "unpack":
+		if len(t) < 2 || !strings.EqualFold(arg, "zipinternal") {
+			im.note("an external unpacker is configured; motoss unpacks ZIP natively, other archivers need an external unpacker (not converted)")
+		}
+	default:
+		im.ignored[kw]++
+	}
+	return nil
+}
+
+// linkLine handles the settings of a link or of linkdefaults.
+func (im *importer) linkLine(kw string, t []string) (bool, error) {
+	var s *config.LinkSettings
+	if im.inBlock {
+		s = im.defaults
+	} else {
+		s = &im.cur.settings
+	}
+	arg := ""
+	if len(t) > 1 {
+		arg = t[1]
+	}
+	switch kw {
+	case "aka":
+		if im.inBlock {
+			im.note("aka inside linkdefaults is ignored")
+			return true, nil
+		}
+		im.cur.cfg.Address = arg
+	case "ouraka":
+		s.OurAKA = arg
+	case "password":
+		if !im.inBlock {
+			im.cur.cfg.Password = arg
+		}
+	case "pktpwd":
+		if !im.inBlock {
+			im.cur.pktpwd = arg
+		}
+	case "areafixpwd":
+		if !im.inBlock {
+			im.cur.cfg.AreafixPassword = arg
+		}
+	case "allowemptypktpwd":
+		s.AllowEmptyPktPassword = ptr(onOff(arg))
+	case "echomailflavour", "echomailflavor":
+		s.EchoFlavor = strings.ToLower(arg)
+	case "flavour", "flavor":
+		s.NetmailFlavor = strings.ToLower(arg)
+	case "areafixautocreate":
+		s.AutoCreate = ptr(onOff(arg))
+	case "areafixautocreatedefaults":
+		a := im.areaOptions("areafixautocreatedefaults", tokens(rest(t)), nil)
+		s.AutoCreateArea = &a.AreaSettings
+	case "accessgrp", "linkgrp":
+		for _, g := range strings.Split(rest(t), ",") {
+			if g = strings.TrimSpace(g); g != "" && !contains(s.Groups, g) {
+				s.Groups = append(s.Groups, g)
+			}
+		}
+	case "packer":
+		if !strings.EqualFold(arg, "zip") {
+			im.note("a link uses packer %q; motoss packs ZIP bundles only", arg)
+		}
+	case "filefixpwd", "filefixautocreate", "filefixautocreatefile", "areafixautocreatefile", "forwardrequests",
+		"forwardpkts", "forwardareapriority", "export", "import", "mandatory", "level", "denyfwdfile":
+		im.ignored[kw]++
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+func contains(ss []string, s string) bool {
+	for _, x := range ss {
+		if strings.EqualFold(x, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func cloneArea(a *config.AreaSettings) *config.AreaSettings {
+	if a == nil {
+		return nil
+	}
+	c := *a
+	return &c
+}
+
+// area converts "EchoArea <tag> <path|passthrough> [options] [links]".
+func (im *importer) area(kw string, t []string) error {
+	if len(t) < 3 {
+		return fmt.Errorf("%s needs a tag and a path", t[0])
+	}
+	a := im.areaOptions(t[1], t[3:], &[]string{})
+	a.Tag = t[1]
+	if kw == "localarea" {
+		a.Type = "local"
+	}
+	if strings.EqualFold(t[2], "passthrough") {
+		im.note("area %s is passthrough; motoss stores all echomail, so it is converted as a normal area", a.Tag)
+	}
+	im.areas = append(im.areas, a)
+	return nil
+}
+
+// areaOptions reads area options (-g, -dupecheck, ...) and, if links is
+// not nil, the link addresses among them.
+func (im *importer) areaOptions(where string, t []string, links *[]string) config.AreaConfig {
+	var a config.AreaConfig
+	next := func(i *int) string {
+		if *i+1 < len(t) {
+			*i++
+			return t[*i]
+		}
+		return ""
+	}
+	for i := 0; i < len(t); i++ {
+		tok := t[i]
+		switch strings.ToLower(tok) {
+		case "-b":
+			next(&i) // message base type: motoss has its own
+		case "-g":
+			a.Group = next(&i)
+		case "-d":
+			a.Description = next(&i)
+		case "-a":
+			a.AKA = next(&i)
+		case "-dupecheck":
+			switch v := strings.ToLower(next(&i)); v {
+			case "del", "move", "off":
+				a.DupeCheck = v
+			case "on":
+				a.DupeCheck = "move"
+			default:
+				im.note("%s: unknown -dupecheck value; left to the default", where)
+			}
+		case "-dupehistory":
+			a.DupeHistory, _ = strconv.Atoi(next(&i))
+		case "-p":
+			a.PurgeDays, _ = strconv.Atoi(next(&i))
+		case "-$m":
+			a.MaxMessages, _ = strconv.Atoi(next(&i))
+		default:
+			if strings.HasPrefix(tok, "-") {
+				if links != nil && len(*links) > 0 && (tok == "-r" || tok == "-w" || tok == "-mn" || tok == "-def") {
+					im.note("%s: link option %s is not supported", where, tok)
+				} else {
+					im.ignored["area option "+strings.ToLower(tok)]++
+				}
+				continue
+			}
+			if links != nil {
+				if _, err := ftn.ParseAddr(tok); err == nil {
+					*links = append(*links, tok)
+					a.Links = append(a.Links, tok)
+					continue
+				}
+			}
+			im.note("%s: %q not understood", where, tok)
+		}
+	}
+	return a
+}
+
+func (im *importer) route(t []string) error {
+	if len(t) < 4 {
+		return fmt.Errorf("route needs a flavor, a target and at least one pattern")
+	}
+	via := t[2]
+	if _, err := bso.ParseFlavor(t[1]); err != nil {
+		im.note("route with flavor %q not understood; route skipped", t[1])
+		return nil
+	}
+	if _, err := ftn.ParseAddr(via); err != nil {
+		im.note("route via %q (host, boss, noroute, ...) is not supported; route skipped", via)
+		return nil
+	}
+	im.cfg.Routes = append(im.cfg.Routes, config.RouteConfig{Flavor: strings.ToLower(t[1]), Via: via, To: t[3:]})
+	return nil
+}
+
+// finish builds links, areas and defaults, and lists what was ignored.
+func (im *importer) finish() {
+	c := im.cfg
+	if im.msgbase != "" {
+		c.Paths.MessageBase = filepath.Join(filepath.Dir(filepath.Clean(im.msgbase)), "msgbase.sqlite")
+		im.note("message base: %s (hpt's Squish/JAM bases are not converted)", c.Paths.MessageBase)
+	}
+	if im.logdir != "" {
+		c.Paths.LogFile = filepath.Join(im.logdir, "motoss.log")
+	}
+	if c.Paths.TempOutbound == "" && c.Paths.Outbound != "" {
+		c.Paths.TempOutbound = filepath.Join(filepath.Dir(c.Paths.Outbound), "temp")
+	}
+	if im.defaults != nil {
+		c.LinkDefaults = *im.defaults
+	}
+	main := ""
+	if len(c.System.Addresses) > 0 {
+		main = c.System.Addresses[0]
+	}
+	for _, l := range im.links {
+		lc := l.cfg
+		if l.pktpwd != "" {
+			lc.Password = l.pktpwd
+		}
+		if lc.Address == "" {
+			im.note("link %q has no aka; skipped", lc.Name)
+			continue
+		}
+		if im.isOurs(lc.Address) {
+			im.note("link %q has this system's own address (hpt uses that for local posting); skipped", lc.Name)
+			continue
+		}
+		lc.LinkSettings = diffLink(l.settings, c.LinkDefaults)
+		if sameAddr(lc.OurAKA, main) {
+			lc.OurAKA = "" // the main address is the default
+		}
+		c.Links = append(c.Links, lc)
+	}
+
+	// The most common group, dupe check and history become area defaults.
+	common := func(get func(config.AreaConfig) string) string {
+		count := map[string]int{}
+		for _, a := range im.areas {
+			count[get(a)]++
+		}
+		best, n := "", 0
+		for v, k := range count {
+			if k > n || (k == n && v < best) {
+				best, n = v, k
+			}
+		}
+		return best
+	}
+	c.AreaDefaults.Group = common(func(a config.AreaConfig) string { return a.Group })
+	c.AreaDefaults.DupeCheck = common(func(a config.AreaConfig) string { return a.DupeCheck })
+	dh, _ := strconv.Atoi(common(func(a config.AreaConfig) string { return strconv.Itoa(a.DupeHistory) }))
+	c.AreaDefaults.DupeHistory = dh
+	c.AreaDefaults.Charset = im.opts.Charset
+	for _, a := range im.areas {
+		if a.Group == c.AreaDefaults.Group {
+			a.Group = ""
+		}
+		if a.DupeCheck == "" && c.AreaDefaults.DupeCheck != "" {
+			a.DupeCheck = "off" // hpt's default; the area default would differ
+		} else if a.DupeCheck == c.AreaDefaults.DupeCheck {
+			a.DupeCheck = ""
+		}
+		if a.DupeHistory == c.AreaDefaults.DupeHistory {
+			a.DupeHistory = 0
+		}
+		c.EchoAreas = append(c.EchoAreas, a)
+	}
+
+	var ign []string
+	for k := range im.ignored {
+		ign = append(ign, k)
+	}
+	sort.Strings(ign)
+	if len(ign) > 0 {
+		im.note("not converted (robots, file echoes and other features motoss does not have yet): %s", strings.Join(ign, ", "))
+	}
+	im.res.Config = c
+}
+
+func sameAddr(a, b string) bool {
+	x, err1 := ftn.ParseAddr(a)
+	y, err2 := ftn.ParseAddr(b)
+	return err1 == nil && err2 == nil && x.Is4D(y)
+}
+
+func (im *importer) isOurs(a string) bool {
+	for _, o := range im.cfg.System.Addresses {
+		if sameAddr(a, o) {
+			return true
+		}
+	}
+	return false
+}
+
+// diffLink keeps only the settings that differ from the defaults.
+func diffLink(s, d config.LinkSettings) config.LinkSettings {
+	eqBool := func(a, b *bool) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+	if s.OurAKA == d.OurAKA {
+		s.OurAKA = ""
+	}
+	if s.EchoFlavor == d.EchoFlavor {
+		s.EchoFlavor = ""
+	}
+	if s.NetmailFlavor == d.NetmailFlavor {
+		s.NetmailFlavor = ""
+	}
+	if eqBool(s.AllowEmptyPktPassword, d.AllowEmptyPktPassword) {
+		s.AllowEmptyPktPassword = nil
+	}
+	if eqBool(s.AutoCreate, d.AutoCreate) {
+		s.AutoCreate = nil
+	}
+	if s.AutoCreateArea != nil && d.AutoCreateArea != nil && *s.AutoCreateArea == *d.AutoCreateArea {
+		s.AutoCreateArea = nil
+	}
+	if strings.Join(s.Groups, ",") == strings.Join(d.Groups, ",") {
+		s.Groups = nil
+	}
+	return s
+}

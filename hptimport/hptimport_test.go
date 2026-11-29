@@ -1,0 +1,164 @@
+package hptimport
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"uncleeugene.kz/motoss/config"
+)
+
+func TestTokens(t *testing.T) {
+	cases := map[string]string{
+		`EchoArea ru.c-- /p -b squish -d "C minus minus" 2:5083/444 # comment`: `EchoArea|ru.c--|/p|-b|squish|-d|C minus minus|2:5083/444`,
+		`# whole line`:            ``,
+		`  name   Jazz Station  `: `name|Jazz|Station`,
+		`password a#b`:            `password|a#b`,
+	}
+	for in, want := range cases {
+		if got := strings.Join(tokens(in), "|"); got != want {
+			t.Errorf("tokens(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func write(t *testing.T, dir, name, content string) string {
+	p := filepath.Join(dir, name)
+	os.WriteFile(p, []byte(content), 0o644)
+	return p
+}
+
+func TestImportSynthetic(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "links.cfg", `
+link Uplink
+aka 2:5083/444
+password up4
+areafixautocreate on
+route normal 2:5083/444 *
+link Point One
+aka 2:5083/85.1
+password pt1
+pktpwd pkt1
+echomailflavour hold
+flavour hold
+route hold 2:5083/85.1 2:5083/85.1
+route normal boss 2:5083/85.?
+`)
+	main := write(t, dir, "husky.cfg", `
+name Test Station
+address 2:5083/85
+inbound /in/unprot
+protinbound /in
+tempinbound /in/temp
+outbound /out/outbound
+msgbasedir /data/mail/echomail
+netmailarea NETMAIL /data/netmail -b squish
+badarea BAD /data/bad -b squish
+dupearea DUPE /data/dupe -b squish
+linkdefaults begin
+allowemptypktpwd secure
+areafixautocreate off
+areafixautocreatedefaults -b squish -g FIDO -dupecheck del -dupehistory 14
+linkdefaults end
+robotsarea NETMAIL
+include /etc/ftn/links.cfg
+include /etc/ftn/fechoes.cfg
+EchoArea ru.home /m/ru.home -b squish -g FIDO -dupecheck del -dupehistory 14 2:5083/444 2:5083/85.1
+EchoArea fido.test passthrough -g FIDO -dupecheck del -dupehistory 14 -$m 200 2:5083/444 -r
+EchoArea 1.my.mail /m/my -b squish
+`)
+	res, err := Import(main, Options{Charset: "CP866"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := res.Config
+	if _, err := c.Toss(); err != nil {
+		t.Fatalf("converted configuration is invalid: %v", err)
+	}
+	out, _ := c.Marshal()
+	if _, err := config.Parse(out); err != nil {
+		t.Fatalf("written YAML does not load: %v\n%s", err, out)
+	}
+	if len(c.Links) != 2 || c.Links[1].Password != "pkt1" || c.Links[1].EchoFlavor != "hold" || c.Links[0].AutoCreate == nil || !*c.Links[0].AutoCreate {
+		t.Errorf("links %+v", c.Links)
+	}
+	if c.Links[1].AutoCreate != nil {
+		t.Error("a setting equal to link_defaults was repeated on the link")
+	}
+	if c.LinkDefaults.AutoCreateArea == nil || c.LinkDefaults.AutoCreateArea.DupeCheck != "del" {
+		t.Errorf("link defaults %+v", c.LinkDefaults)
+	}
+	if c.AreaDefaults.Group != "FIDO" || c.AreaDefaults.DupeCheck != "del" || c.AreaDefaults.DupeHistory != 14 || c.AreaDefaults.Charset != "CP866" {
+		t.Errorf("area defaults %+v", c.AreaDefaults)
+	}
+	if len(c.EchoAreas) != 3 || c.EchoAreas[2].DupeCheck != "off" || c.EchoAreas[1].MaxMessages != 200 {
+		t.Errorf("areas %+v", c.EchoAreas)
+	}
+	if c.Paths.MessageBase != "/data/mail/msgbase.sqlite" || len(c.Routes) != 2 {
+		t.Errorf("message base %q, routes %+v", c.Paths.MessageBase, c.Routes)
+	}
+	notes := strings.Join(res.Notes, "\n")
+	for _, want := range []string{"used " + filepath.Join(dir, "links.cfg"), "passthrough", "route via \"boss\"", "link option -r", "robotsarea", "fechoes.cfg not found"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("notes lack %q:\n%s", want, notes)
+		}
+	}
+	for _, secret := range []string{"up4", "pt1", "pkt1"} {
+		if strings.Contains(notes, secret) {
+			t.Fatal("a password appears in the notes")
+		}
+	}
+}
+
+// The real hpt configuration in ../pieces (not in git).
+func TestImportRealConfig(t *testing.T) {
+	path := "../pieces/husky.cfg"
+	if _, err := os.Stat(path); err != nil {
+		t.Skip("no ../pieces/husky.cfg")
+	}
+	res, err := Import(path, Options{Charset: "CP866"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := res.Config
+	tc, err := c.Toss()
+	if err != nil {
+		t.Fatalf("converted configuration is invalid: %v", err)
+	}
+	if len(res.Files) != 5 || c.System.Addresses[0] != "2:5083/85" || c.System.Name != "Jazz Station" {
+		t.Errorf("files %d, system %+v", len(res.Files), c.System)
+	}
+	if len(tc.Links) != 6 || len(tc.Areas) != 42 || len(tc.Routes) != 6 {
+		t.Errorf("%d links, %d areas, %d routes", len(tc.Links), len(tc.Areas), len(tc.Routes))
+	}
+	var withPassword, autocreate int
+	for _, l := range tc.Links {
+		if l.Password != "" {
+			withPassword++
+		}
+		if l.AutoCreate {
+			autocreate++
+		}
+	}
+	if withPassword != 5 || autocreate != 2 || !strings.Contains(strings.Join(res.Notes, "\n"), "LoopBack") {
+		t.Errorf("%d links with password, %d with autocreate", withPassword, autocreate)
+	}
+	if c.CarbonCopy == nil || !strings.EqualFold(c.CarbonCopy.Area, "1.my.mail") || c.Areas.Netmail != "NETMAIL" {
+		t.Errorf("carbon %+v, special %+v", c.CarbonCopy, c.Areas)
+	}
+	out, _ := c.Marshal()
+	if _, err := config.Parse(out); err != nil {
+		t.Fatalf("written YAML does not load: %v", err)
+	}
+	if strings.Contains(string(out), "our_aka") {
+		t.Error("our_aka repeated although it is the main address")
+	}
+	for _, l := range tc.Links {
+		if l.Password != "" && strings.Contains(strings.Join(res.Notes, "\n"), l.Password) {
+			t.Fatal("a password appears in the notes")
+		}
+	}
+	t.Logf("notes:\n%s", strings.Join(res.Notes, "\n"))
+}

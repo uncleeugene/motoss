@@ -30,6 +30,7 @@ type Stats struct {
 	Forwarded int // echomail copies sent to links
 	Routed    int // netmail sent on to other systems
 	Exported  int // local messages exported
+	Purged    int // old messages removed
 	// Rejected lists packets set aside (renamed .bad or .sec), with why.
 	Rejected []string
 	// AutoCreated lists the areas created from incoming echomail; the
@@ -124,11 +125,14 @@ func (t *Tosser) baseArea(a *Area) msgbase.Area {
 	return out
 }
 
-// Run does a full pass: expire old duplicate records, toss the inbound,
-// export local messages, and pack the outbound.
+// Run does a full pass: expire old duplicate records, purge old messages,
+// toss the inbound, export local messages, and pack the outbound.
 func (t *Tosser) Run() (*Stats, error) {
 	st := &Stats{}
 	if err := t.ExpireDupes(); err != nil {
+		return st, err
+	}
+	if err := t.Purge(st); err != nil {
 		return st, err
 	}
 	if err := t.TossInbound(st); err != nil {
@@ -138,6 +142,29 @@ func (t *Tosser) Run() (*Stats, error) {
 		return st, err
 	}
 	return st, t.Pack(st)
+}
+
+// Purge removes old messages from the areas that have limits.
+func (t *Tosser) Purge(st *Stats) error {
+	for _, a := range t.cfg.Areas {
+		if a.PurgeDays == 0 && a.MaxMessages == 0 {
+			continue
+		}
+		id, ok := t.areaIDs[strings.ToUpper(a.Tag)]
+		if !ok {
+			continue
+		}
+		rule := msgbase.PurgeRule{MaxCount: a.MaxMessages}
+		if a.PurgeDays > 0 {
+			rule.Before = t.Now().AddDate(0, 0, -a.PurgeDays)
+		}
+		n, err := t.base.Purge(id, rule)
+		if err != nil {
+			return err
+		}
+		st.Purged += n
+	}
+	return nil
 }
 
 // ExpireDupes forgets duplicate records older than each area's history.
@@ -578,7 +605,7 @@ func (t *Tosser) Export(st *Stats) error {
 				st.Warnings = append(st.Warnings, fmt.Sprintf("local netmail %d has no valid destination; not sent", m.ID))
 				continue
 			}
-			via, flavor, err := t.cfg.route(dest)
+			via, flavor, err := t.cfg.routeLocal(dest, m.Attr)
 			if err != nil {
 				st.Warnings = append(st.Warnings, fmt.Sprintf("local netmail %d: %v; not sent", m.ID, err))
 				continue

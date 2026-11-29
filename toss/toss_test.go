@@ -75,7 +75,12 @@ func newEnv(t *testing.T, pw444 string) *env {
 			{Tag: "85.talks", Group: "FIDO", Links: addrs("2:5083/85.2", "2:5083/85.1", "2:5083/85.100")},
 			{Tag: "1.my.mail", Kind: msgbase.Local},
 		},
+		// As in links.cfg: every point has its own route, which takes
+		// precedence over the default route.
 		Routes: []Route{
+			{Flavor: bso.Hold, Via: addr("2:5083/85.1"), Patterns: []string{"2:5083/85.1"}},
+			{Flavor: bso.Hold, Via: addr("2:5083/85.2"), Patterns: []string{"2:5083/85.2"}},
+			{Flavor: bso.Hold, Via: addr("2:5083/85.100"), Patterns: []string{"2:5083/85.100"}},
 			{Flavor: bso.Direct, Via: addr("2:5083/1"), Patterns: []string{"2:5083/1.*"}},
 			{Flavor: bso.Normal, Via: addr("2:5083/444"), Patterns: []string{"*"}},
 		},
@@ -618,5 +623,36 @@ func TestBundlesAcrossRuns(t *testing.T) {
 	final, _ := bso.FlowEntries(ob.FlowPath(addr("2:5083/85.1"), bso.Hold))
 	if len(final) != 1 || final[0] != entries[0] {
 		t.Fatalf("next week: %v", final)
+	}
+}
+
+// Local netmail marked crash goes straight to its destination, even one
+// that is not a link; unmarked netmail follows the routes.
+func TestLocalCrashAndPurge(t *testing.T) {
+	e := newEnv(t, "pw444")
+	nm, _ := e.base.Area("NETMAIL")
+	crash := msgbase.Message{AreaID: nm.ID, From: []byte("Eugene"), To: []byte("Sysop"), Subject: []byte("urgent"),
+		Text: []byte("\x01INTL 2:5020/1042 2:5083/85\rhi\r"), OrigAddr: "2:5083/85", DestAddr: "2:5020/1042",
+		State: msgbase.LocalNew, WrittenAt: friday, Attr: 0x0100 | attrCrash}
+	e.base.Add(&crash)
+	e.run()
+	msgs, files := e.outbound(addr("2:5020/1042"))
+	if len(msgs) != 1 || strings.Join(files, ",") != "139c0412.cut" || msgs[0].header.PasswordString() != "" {
+		t.Fatalf("crash netmail: %d in %v", len(msgs), files)
+	}
+	if up, _ := e.outbound(addr("2:5083/444")); len(up) != 0 {
+		t.Error("crash netmail also routed via the uplink")
+	}
+
+	// Purge: keep at most 2 messages in RU.HOME.
+	e.ts.cfg.area("ru.home").MaxMessages = 2
+	for i := 0; i < 4; i++ {
+		e.packet(e.cfg.SecureInbound, "2:5083/444", "pw444",
+			pm{area: "RU.HOME", from: "A", to: "All", subj: "s", text: echoText("2:5083/444 "+strconv.Itoa(i), "hi", "5083/444", "5083/444")})
+	}
+	e.run()
+	st := e.run() // the purge runs at the start of a pass
+	if e.count("RU.HOME") != 2 || st.Purged != 2 {
+		t.Errorf("after purge: %d messages, purged %d", e.count("RU.HOME"), st.Purged)
 	}
 }

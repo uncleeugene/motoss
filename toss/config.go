@@ -85,6 +85,10 @@ type Area struct {
 	Links       []ftn.Addr
 	DupeCheck   DupeAction
 	DupeHistory int // days, default 14
+	// PurgeDays and MaxMessages limit how long and how many messages the
+	// area keeps (hpt -p and -$m); 0 keeps everything.
+	PurgeDays   int
+	MaxMessages int
 	// AKA is the address used in the area (default: the main address).
 	AKA ftn.Addr
 }
@@ -142,12 +146,10 @@ func (a *Area) subscribed(addr ftn.Addr) bool {
 	return false
 }
 
-// route finds where netmail for dest goes: straight to a link if dest is
-// one, else via the first matching route.
+// route finds where netmail for dest goes, as hpt does: the first route
+// whose pattern matches decides. If none does and dest is a link, it goes
+// straight to that link (hpt would leave it unsent).
 func (c *Config) route(dest ftn.Addr) (*Link, bso.Flavor, error) {
-	if l := c.link(dest); l != nil {
-		return l, l.NetFlavor, nil
-	}
 	full := fmt.Sprintf("%d:%d/%d.%d", dest.Zone, dest.Net, dest.Node, dest.Point)
 	for _, r := range c.Routes {
 		for _, p := range r.Patterns {
@@ -160,11 +162,43 @@ func (c *Config) route(dest ftn.Addr) (*Link, bso.Flavor, error) {
 			}
 		}
 	}
+	if l := c.link(dest); l != nil {
+		return l, l.NetFlavor, nil
+	}
 	return nil, "", fmt.Errorf("no route to %s", dest)
 }
 
+// Netmail attribute bits that ask for direct delivery (FTS-0001).
+const (
+	attrCrash = 0x0002
+	attrHold  = 0x0200
+)
+
+// routeLocal is route for netmail written here: a message marked crash or
+// hold goes straight to its destination with that flavor, as in hpt;
+// everything else is routed.
+func (c *Config) routeLocal(dest ftn.Addr, attr uint16) (*Link, bso.Flavor, error) {
+	var f bso.Flavor
+	switch {
+	case attr&attrCrash != 0:
+		f = bso.Crash
+	case attr&attrHold != 0:
+		f = bso.Hold
+	default:
+		return c.route(dest)
+	}
+	if l := c.link(dest); l != nil {
+		return l, f, nil
+	}
+	// Not a link: a system reached directly (momail finds it in the
+	// nodelist), without a password.
+	return &Link{Addr: dest, EchoFlavor: f, NetFlavor: f}, f, nil
+}
+
 func globMatch(pattern, s string) bool {
-	re := "^" + strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*") + "$"
+	// hpt patterns: * matches any run of characters, ? any one.
+	q := regexp.QuoteMeta(pattern)
+	re := "^" + strings.ReplaceAll(strings.ReplaceAll(q, `\*`, ".*"), `\?`, ".") + "$"
 	ok, _ := regexp.MatchString(re, s)
 	return ok
 }
