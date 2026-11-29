@@ -1,0 +1,237 @@
+// Package areafix processes areafix requests the way hpt does: netmail to
+// a robot name whose subject is the link's password, with one command per
+// line. It decides what changes and what to reply; applying the changes
+// and sending the replies is the caller's work.
+package areafix
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Area is an area as one link sees it.
+type Area struct {
+	Tag         string
+	Description string
+	Group       string
+	Linked      bool
+}
+
+// Request is an areafix request from a link.
+type Request struct {
+	// Lines are the message body lines, kludges removed.
+	Lines []string
+	// Groups the link may access; empty means all.
+	Groups []string
+	// Areas are the echo areas of the system with their link state.
+	Areas []Area
+	// System and Link addresses, for the reply texts.
+	System, Link string
+	// Help is the help text (hpt's helpfile); empty uses a built-in one.
+	Help string
+}
+
+// Change is a subscription change to apply.
+type Change struct {
+	Tag       string
+	Subscribe bool
+}
+
+// Reply is one reply message.
+type Reply struct {
+	Subject string
+	Text    string // lines separated by "\r"
+}
+
+// Result is what a request does.
+type Result struct {
+	Changes []Change
+	Replies []Reply
+}
+
+// SecurityViolation is the reply to a request with a wrong password (or
+// from a system that is not a link), as hpt sends it.
+func SecurityViolation(reason string) Reply {
+	return Reply{Subject: "Areafix reply: security violation", Text: " \r " + reason + "\r"}
+}
+
+// line formats a result line as hpt does: " TAG ....  status".
+func line(tag, status string) string {
+	dots := 49 - len(tag)
+	if dots < 1 {
+		dots = 1
+	}
+	return " " + tag + " " + strings.Repeat(".", dots) + "  " + status
+}
+
+func accessible(a Area, groups []string) bool {
+	if len(groups) == 0 || a.Group == "" {
+		return true
+	}
+	for _, g := range groups {
+		if strings.EqualFold(g, a.Group) {
+			return true
+		}
+	}
+	return false
+}
+
+func pattern(p string) *regexp.Regexp {
+	q := regexp.QuoteMeta(p)
+	q = strings.ReplaceAll(strings.ReplaceAll(q, `\*`, ".*"), `\?`, ".")
+	return regexp.MustCompile("(?i)^" + q + "$")
+}
+
+// Process runs the commands of a request.
+func Process(req Request) Result {
+	var res Result
+	areas := append([]Area(nil), req.Areas...)
+	sort.Slice(areas, func(i, j int) bool { return strings.ToUpper(areas[i].Tag) < strings.ToUpper(areas[j].Tag) })
+	var changes []string // the node change report
+
+	for _, raw := range req.Lines {
+		cmd := strings.TrimSpace(raw)
+		switch {
+		case cmd == "":
+			continue
+		case strings.HasPrefix(cmd, "---"):
+			goto done // tearline: end of commands
+		case strings.HasPrefix(cmd, "* Origin:"):
+			continue
+		case strings.HasPrefix(cmd, "%"):
+			if r, ok := percent(cmd, areas, req); ok {
+				res.Replies = append(res.Replies, r)
+			} else {
+				changes = append(changes, line(cmd, "error line"))
+			}
+		case strings.HasPrefix(cmd, "~"):
+			changes = append(changes, line(strings.TrimSpace(cmd[1:]), "delete not allowed"))
+		case strings.HasPrefix(cmd, "-"):
+			changes = append(changes, edit(&res, areas, req.Groups, strings.TrimSpace(cmd[1:]), false)...)
+		default:
+			tag := strings.TrimPrefix(cmd, "+")
+			if f := strings.Fields(tag); len(f) > 1 {
+				// "AREA /R" or "AREA R=n": subscribe and rescan.
+				tag = f[0]
+				changes = append(changes, edit(&res, areas, req.Groups, tag, true)...)
+				changes = append(changes, line(tag, "rescan is not supported"))
+				continue
+			}
+			changes = append(changes, edit(&res, areas, req.Groups, strings.TrimSpace(tag), true)...)
+		}
+	}
+done:
+	if len(changes) > 0 {
+		text := "Following is the summary from " + req.System + " about your request:\r\r" + strings.Join(changes, "\r") + "\r"
+		res.Replies = append([]Reply{{Subject: "Areafix reply: node change request", Text: text}}, res.Replies...)
+	}
+	return res
+}
+
+// edit subscribes or unsubscribes the areas matching tag (with wildcards).
+func edit(res *Result, areas []Area, groups []string, tag string, subscribe bool) []string {
+	if tag == "" {
+		return []string{line("", "error line")}
+	}
+	re := pattern(tag)
+	wild := strings.ContainsAny(tag, "*?")
+	var out []string
+	matched := false
+	for i := range areas {
+		a := &areas[i]
+		if !re.MatchString(a.Tag) {
+			continue
+		}
+		matched = true
+		name := strings.ToUpper(a.Tag)
+		switch {
+		case !accessible(*a, groups):
+			if !wild {
+				out = append(out, line(name, "no access"))
+			}
+		case subscribe && a.Linked:
+			if !wild {
+				out = append(out, line(name, "already linked"))
+			}
+		case subscribe:
+			a.Linked = true
+			res.Changes = append(res.Changes, Change{Tag: a.Tag, Subscribe: true})
+			out = append(out, line(name, "added"))
+		case !a.Linked:
+			if !wild {
+				out = append(out, line(name, "not linked"))
+			}
+		default:
+			a.Linked = false
+			res.Changes = append(res.Changes, Change{Tag: a.Tag, Subscribe: false})
+			out = append(out, line(name, "unlinked"))
+		}
+	}
+	switch {
+	case !matched:
+		out = append(out, line(strings.ToUpper(tag), "not found"))
+	case wild && len(out) == 0 && subscribe:
+		out = append(out, line(strings.ToUpper(tag), "all matching areas are already linked"))
+	case wild && len(out) == 0:
+		out = append(out, line(strings.ToUpper(tag), "no areas to unlink"))
+	}
+	return out
+}
+
+func percent(cmd string, areas []Area, req Request) (Reply, bool) {
+	word := strings.ToLower(strings.Fields(cmd[1:] + " ")[0])
+	switch word {
+	case "list", "all":
+		return Reply{"Areafix reply: list request", listing("Available areas for "+req.Link, areas, req.Groups, func(Area) bool { return true })}, true
+	case "query", "linked":
+		return Reply{"Areafix reply: linked request", listing(req.Link+" is linked to", areas, req.Groups, func(a Area) bool { return a.Linked })}, true
+	case "unlinked":
+		return Reply{"Areafix reply: unlinked request", listing(req.Link+" is not linked to", areas, req.Groups, func(a Area) bool { return !a.Linked })}, true
+	case "help":
+		help := req.Help
+		if help == "" {
+			help = defaultHelp
+		}
+		return Reply{"Areafix reply: help request", strings.ReplaceAll(strings.ReplaceAll(help, "\r\n", "\r"), "\n", "\r")}, true
+	case "avail":
+		return Reply{"Areafix reply: available areas", " \r Requests are not forwarded to uplinks: use %LIST for the areas here.\r"}, true
+	case "pause", "resume", "rescan", "info", "packer", "compress", "rsb", "rules", "pktsize", "arcmailsize",
+		"areafixpwd", "filefixpwd", "pktpwd", "ticpwd", "from":
+		return Reply{"Areafix reply: " + word + " request", " \r %" + strings.ToUpper(word) + " is not supported here. Please ask the sysop.\r"}, true
+	}
+	return Reply{}, false
+}
+
+func listing(title string, areas []Area, groups []string, want func(Area) bool) string {
+	var b strings.Builder
+	b.WriteString(title + ":\r\r")
+	n := 0
+	for _, a := range areas {
+		if !accessible(a, groups) || !want(a) {
+			continue
+		}
+		mark := " "
+		if a.Linked {
+			mark = "*"
+		}
+		l := fmt.Sprintf("%s %-30s %s", mark, strings.ToUpper(a.Tag), a.Description)
+		b.WriteString(strings.TrimRight(l, " ") + "\r")
+		n++
+	}
+	fmt.Fprintf(&b, "\r %d area(s); * = linked.\r", n)
+	return b.String()
+}
+
+const defaultHelp = `Areafix commands (one per line, the subject is your areafix password):
+
+ +AREA or AREA   subscribe to AREA (wildcards * and ? allowed)
+ -AREA           unsubscribe from AREA (wildcards allowed)
+ %LIST           list the areas available to you
+ %QUERY          list the areas you are linked to (also %LINKED)
+ %UNLINKED       list the areas you are not linked to
+ %HELP           this text
+
+Everything after a tearline (---) is ignored.
+`

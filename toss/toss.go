@@ -31,6 +31,7 @@ type Stats struct {
 	Routed    int // netmail sent on to other systems
 	Exported  int // local messages exported
 	Purged    int // old messages removed
+	Areafix   int // areafix requests processed
 	// Rejected lists packets set aside (renamed .bad or .sec), with why.
 	Rejected []string
 	// AutoCreated lists the areas created from incoming echomail; the
@@ -52,6 +53,10 @@ type Tosser struct {
 	Now func() time.Time
 	// Log receives a line per notable event (default: discarded).
 	Log *log.Logger
+	// OnChange, if set, is told about configuration changes the tosser
+	// makes (areafix subscriptions, areas created from echomail) so they
+	// can be saved. An error aborts the packet being tossed.
+	OnChange func([]Change) error
 
 	areaIDs map[string]int64 // upper-case tag -> base area id
 }
@@ -455,6 +460,11 @@ func (t *Tosser) autoCreate(b msgbase.Base, tag string, link *Link, st *Stats) (
 		return nil, err
 	}
 	t.areaIDs[a.Tag] = ba.ID
+	if t.OnChange != nil {
+		if err := t.OnChange([]Change{{Tag: a.Tag, NewArea: &a}}); err != nil {
+			return nil, err
+		}
+	}
 	t.cfg.Areas = append(t.cfg.Areas, a)
 	st.AutoCreated = append(st.AutoCreated, a.Tag)
 	t.Log.Printf("created area %s for %s", a.Tag, link.Addr)
@@ -541,6 +551,9 @@ func (t *Tosser) netmail(b msgbase.Base, m *pkt.Message, msg *msgbase.Message, l
 	dest, err := ftn.ParseAddr(msg.DestAddr)
 	if err != nil {
 		return t.toBad(b, msg, "", "netmail without a destination", st)
+	}
+	if t.cfg.isOurs(dest) && t.isRobot(msg.To) {
+		return t.areafix(b, msg, link, st)
 	}
 	if t.cfg.isOurs(dest) {
 		id, ok := t.areaIDs[strings.ToUpper(t.cfg.NetmailArea)]

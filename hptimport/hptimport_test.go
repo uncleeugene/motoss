@@ -145,6 +145,14 @@ func TestImportRealConfig(t *testing.T) {
 	if withPassword != 5 || autocreate != 2 || !strings.Contains(strings.Join(res.Notes, "\n"), "LoopBack") {
 		t.Errorf("%d links with password, %d with autocreate", withPassword, autocreate)
 	}
+	if c.Areafix == nil || c.Areafix.FromName != "Areafix robot" || c.Areafix.HelpFile != "/home/ftn/.config/areafix.hlp" || c.Areafix.KeepRequests {
+		t.Errorf("areafix from the robot blocks: %+v", c.Areafix)
+	}
+	for _, l := range tc.Links {
+		if l.Addr.Point == 1 && (l.AreafixPassword == "" || strings.Join(l.Groups, ",") != "LOCAL,FIDO") {
+			t.Errorf("point 1 areafix password %q, groups %v", l.AreafixPassword, l.Groups)
+		}
+	}
 	if c.CarbonCopy == nil || !strings.EqualFold(c.CarbonCopy.Area, "1.my.mail") || c.Areas.Netmail != "NETMAIL" {
 		t.Errorf("carbon %+v, special %+v", c.CarbonCopy, c.Areas)
 	}

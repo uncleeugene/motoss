@@ -53,6 +53,21 @@ type Config struct {
 	PacketSize int64
 	// ProductName goes into tearlines and Via lines ("motoss 0.1").
 	ProductName string
+
+	Areafix AreafixConfig
+}
+
+// AreafixConfig configures the areafix robot.
+type AreafixConfig struct {
+	// Names the robot answers to (default AreaFix, AreaMgr).
+	Names []string
+	// FromName signs the replies (default "Areafix robot").
+	FromName string
+	// HelpFile is sent for %HELP; empty uses a built-in text.
+	HelpFile string
+	// KeepRequests also stores requests in the netmail area (hpt's
+	// "killrequests no").
+	KeepRequests bool
 }
 
 // Link is a system this one exchanges mail with.
@@ -62,6 +77,12 @@ type Link struct {
 	// address).
 	OurAKA   ftn.Addr
 	Password string
+	// AreafixPassword is the subject areafix requests must carry (default:
+	// Password; none if both are empty).
+	AreafixPassword string
+	// Groups are the area groups the link may subscribe to; empty means
+	// all.
+	Groups []string
 	// AllowEmptyPktPwd accepts packets without password from this link when
 	// they arrive in the secure inbound (hpt: allowemptypktpwd secure).
 	AllowEmptyPktPwd bool
@@ -212,6 +233,12 @@ func (c *Config) withDefaults() {
 	}
 	if c.ProductName == "" {
 		c.ProductName = "motoss"
+	}
+	if len(c.Areafix.Names) == 0 {
+		c.Areafix.Names = []string{"AreaFix", "AreaMgr"}
+	}
+	if c.Areafix.FromName == "" {
+		c.Areafix.FromName = "Areafix robot"
 	}
 	if c.DefaultZone == 0 && len(c.Addresses) > 0 {
 		c.DefaultZone = c.Addresses[0].Zone

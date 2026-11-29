@@ -54,6 +54,9 @@ type importer struct {
 	msgbase  string
 	logdir   string
 	visiting map[string]bool
+	robot    string // the robot block being read ("default", "areafix", ...)
+	afix     config.Areafix
+	afixSet  bool
 }
 
 type linkState struct {
@@ -248,8 +251,27 @@ func (im *importer) line(t []string) error {
 		case "destroy":
 			im.defaults = nil
 		}
+	case "robot":
+		im.inBlock, im.cur = false, nil
+		im.robot = strings.ToLower(arg)
+	case "fromname", "helpfile", "killrequests", "robotorigin", "reportsattr", "robotsarea":
+		if im.robot != "default" && im.robot != "areafix" {
+			im.ignored[kw]++
+			return nil
+		}
+		im.afixSet = true
+		switch kw {
+		case "fromname":
+			im.afix.FromName = rest(t)
+		case "helpfile":
+			im.afix.HelpFile = arg
+		case "killrequests":
+			im.afix.KeepRequests = !onOff(arg)
+		default:
+			im.ignored[kw]++
+		}
 	case "link":
-		im.inBlock = false
+		im.inBlock, im.robot = false, ""
 		ls := &linkState{cfg: config.LinkConfig{Name: rest(t)}}
 		if im.defaults != nil {
 			ls.settings = *im.defaults
@@ -462,6 +484,10 @@ func (im *importer) finish() {
 	}
 	if im.defaults != nil {
 		c.LinkDefaults = *im.defaults
+	}
+	if im.afixSet {
+		a := im.afix
+		c.Areafix = &a
 	}
 	main := ""
 	if len(c.System.Addresses) > 0 {

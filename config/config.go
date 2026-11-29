@@ -29,6 +29,15 @@ type Config struct {
 	Links        []LinkConfig  `yaml:"links"`
 	EchoAreas    []AreaConfig  `yaml:"areas"`
 	Routes       []RouteConfig `yaml:"routes,omitempty"`
+	Areafix      *Areafix      `yaml:"areafix,omitempty"`
+}
+
+// Areafix configures the areafix robot.
+type Areafix struct {
+	Names        []string `yaml:"names,omitempty"`
+	FromName     string   `yaml:"from_name,omitempty"`
+	HelpFile     string   `yaml:"help_file,omitempty"`
+	KeepRequests bool     `yaml:"keep_requests,omitempty"`
 }
 
 type System struct {
@@ -192,6 +201,10 @@ func (c *Config) Toss() (toss.Config, error) {
 	if c.CarbonCopy != nil {
 		tc.CarbonTo, tc.CarbonArea = c.CarbonCopy.To, c.CarbonCopy.Area
 	}
+	if c.Areafix != nil {
+		tc.Areafix = toss.AreafixConfig{Names: c.Areafix.Names, FromName: c.Areafix.FromName,
+			HelpFile: c.Areafix.HelpFile, KeepRequests: c.Areafix.KeepRequests}
+	}
 
 	seen := map[string]bool{}
 	for i, l := range c.Links {
@@ -199,6 +212,7 @@ func (c *Config) Toss() (toss.Config, error) {
 		s := mergeLink(l.LinkSettings, c.LinkDefaults)
 		tl := toss.Link{
 			Addr: parse(what+".address", l.Address), Password: l.Password,
+			AreafixPassword: l.AreafixPassword, Groups: s.Groups,
 			AllowEmptyPktPwd: s.AllowEmptyPktPassword != nil && *s.AllowEmptyPktPassword,
 			AutoCreate:       s.AutoCreate != nil && *s.AutoCreate,
 			EchoFlavor:       flavor(what+".echo_flavor", s.EchoFlavor),
