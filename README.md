@@ -32,7 +32,7 @@ is in the `sqlite-base` branch of
 
 ## Install
 
-You need Go 1.25 or newer. motoss is pure Go, so it builds without a C
+You need Go 1.25.6 or newer. motoss is pure Go, so it builds without a C
 compiler and cross-compiles to Linux, the BSDs, macOS and Windows.
 
 ```
