@@ -25,7 +25,8 @@ on a busy node. Keep backups of your hpt setup while you try it.
   CRC, loops), stores the files with their descriptions in `files.bbs`,
   replaces older files, sends new ones on to subscribed links, and supports
   passthrough file areas and creating file areas from incoming files.
-- A FileFix robot with htick's commands, including `%RESEND`.
+- A FileFix robot with htick's commands, including `%RESEND`, and
+  `motoss hatch` to send files of your own.
 - Purges old messages using each area's age and size limits.
 - Runs safely alongside other runs: a second motoss waits for the first one
   to finish.
@@ -142,6 +143,18 @@ Links subscribe to file areas by netmail to FileFix, with their
 `filefix_password` as the subject: `+AREA`, `-AREA`, `%LIST`, `%QUERY`,
 `%UNLINKED`, `%HELP`, and `%RESEND FILE AREA` to get a file again. The
 `toss` step answers them, as it answers areafix.
+
+To send a file of your own into a file area, hatch it:
+
+```
+motoss -c motoss.yaml hatch -a NODEDIFF -r "nodediff.z*" -d "Nodediff for day 48" nodediff.z48
+```
+
+The file is copied into the area (the original stays) and sent to all the
+area's links. `-r` names the files it replaces, here and at the links. The
+description (`-d`, once per line) is converted from UTF-8 to `--charset`,
+by default `area_defaults.charset`; without it, a ZIP file's FILE_ID.DIZ
+is used.
 
 Files for links are queued like mail: a link that is in a session with the
 mailer gets its files at the next run. Each link gets its own TIC, which

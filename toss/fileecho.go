@@ -200,7 +200,8 @@ func (t *Tosser) tossTic(path string, secure bool, st *Stats) error {
 	return os.Remove(path)
 }
 
-// forwardFile sends the file to the area's links that do not have it: for
+// forwardFile sends the file to the area's links that do not have it
+// (from is the link it came from; nil for a file hatched here): for
 // each, a TIC in its outbound directory, and the flow file lines for both
 // queued in the temporary outbound (Pack adds them when the link is not
 // busy). A stored file is sent from the area and stays there; for a
@@ -224,7 +225,7 @@ func (t *Tosser) forwardFile(area *FileArea, tk *tic.Tic, from *Link, file, stor
 	}
 	var targets []*Link
 	for _, la := range area.Links {
-		if la.Is4D(from.Addr) || seen[key4D(la)] {
+		if (from != nil && la.Is4D(from.Addr)) || seen[key4D(la)] {
 			continue
 		}
 		l := t.cfg.link(la)
@@ -241,7 +242,9 @@ func (t *Tosser) forwardFile(area *FileArea, tk *tic.Tic, from *Link, file, stor
 	our := t.fileAKA(area)
 	path := append(append([]string(nil), tk.Path...), t.pathLine(our))
 	addSeen(our.String())
-	addSeen(from.Addr.String())
+	if from != nil {
+		addSeen(from.Addr.String())
+	}
 	for _, l := range targets {
 		addSeen(l.Addr.String())
 	}
@@ -464,7 +467,7 @@ func (t *Tosser) replaceFiles(dir, pattern, name string, st *Stats) error {
 		if err := setDescription(dir, n, nil); err != nil {
 			return err
 		}
-		t.Log.Printf("tic: %s replaces %s", name, n)
+		t.Log.Printf("%s replaces %s in %s", name, n, dir)
 	}
 	return nil
 }

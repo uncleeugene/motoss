@@ -44,6 +44,7 @@ type Stats struct {
 	FileBytes      int64 `json:"file_bytes,omitempty"`
 	FileDupes      int   `json:"file_dupes,omitempty"`
 	FilesForwarded int   `json:"files_forwarded,omitempty"`
+	Hatched        int   `json:"hatched,omitempty"` // files sent from this system
 	// FileAreas counts per file area, by tag as configured.
 	FileAreas map[string]*FileAreaStats `json:"file_areas,omitempty"`
 	// Areas counts per echo area, by tag as configured.
@@ -109,7 +110,7 @@ func (st *Stats) link(addr ftn.Addr) *LinkStats {
 func (st *Stats) Empty() bool {
 	return st.Packets == 0 && st.Bundles == 0 && st.Echomail == 0 && st.Netmail == 0 && st.Bad == 0 &&
 		st.Forwarded == 0 && st.Routed == 0 && st.Exported == 0 && st.Purged == 0 && st.Areafix == 0 && st.Filefix == 0 &&
-		st.Tics == 0 && st.FileDupes == 0 && st.FilesForwarded == 0 &&
+		st.Tics == 0 && st.FileDupes == 0 && st.FilesForwarded == 0 && st.Hatched == 0 &&
 		len(st.Areas) == 0 && len(st.Links) == 0 && len(st.FileAreas) == 0
 }
 

@@ -33,6 +33,7 @@ func newApp() *cli.App {
 		Flags:   []cli.Flag{configFlag()},
 		Commands: append(stepCommands(),
 			postCommand(),
+			hatchCommand(),
 			importSquishCommand(),
 			&cli.Command{
 				Name:  "check",

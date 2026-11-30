@@ -332,6 +332,9 @@ areas:
 # in that directory's files.bbs, replacing the files its TIC names in
 # "Replaces" (nodediff.z*). It is sent on, with a new TIC, to the area's
 # other links that are not in the TIC's Seenby; the mailer sends both.
+#
+# Files of your own are sent with "motoss hatch -a AREA [-d description]
+# [-r replaces] FILE".
 file_areas:
   - tag: NODEDIFF
     # Optional. Shown in lists.
