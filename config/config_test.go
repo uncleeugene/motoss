@@ -111,3 +111,69 @@ func TestValidationReportsEverything(t *testing.T) {
 		t.Errorf("unknown key: %v", err)
 	}
 }
+
+const fileEchoes = `
+paths:
+  file_base: /ftn/files
+link_defaults:
+  file_autocreate_area: {group: FILES}
+file_areas:
+  - tag: NODEDIFF
+    aka: 2:5083/85
+    links: [2:5083/444, 2:5083/85.1]
+  - tag: FIDO.SOFT
+    passthrough: true
+    links: [2:5083/444]
+`
+
+// sampleWith adds the YAML in extra to sample, merging the paths and
+// link_defaults sections.
+func sampleWith(extra string) string {
+	s := sample
+	for _, sec := range []string{"paths:\n", "link_defaults:\n"} {
+		i := strings.Index(extra, sec)
+		if i < 0 {
+			continue
+		}
+		end := i + len(sec)
+		for end < len(extra) && strings.HasPrefix(extra[end:], "  ") {
+			end += strings.Index(extra[end:], "\n") + 1
+		}
+		s = strings.Replace(s, sec, extra[i:end], 1)
+		extra = extra[:i] + extra[end:]
+	}
+	return s + extra
+}
+
+func TestFileAreas(t *testing.T) {
+	c, err := Parse([]byte(sampleWith(fileEchoes + "\n# per link\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc, _ := c.Toss()
+	if tc.FileBase != "/ftn/files" || len(tc.FileAreas) != 2 {
+		t.Fatalf("file areas: %+v", tc)
+	}
+	nd, soft := tc.FileAreas[0], tc.FileAreas[1]
+	if nd.Tag != "NODEDIFF" || nd.AKA.String() != "2:5083/85" || len(nd.Links) != 2 || nd.Passthrough || !soft.Passthrough {
+		t.Errorf("areas: %+v %+v", nd, soft)
+	}
+	if up := tc.Links[0]; up.FileAutoCreateArea.Group != "FILES" || up.FileFlavor != bso.Normal {
+		t.Errorf("link defaults not applied: %+v", up)
+	}
+}
+
+func TestFileAreaErrors(t *testing.T) {
+	for name, c := range map[string]struct{ yaml, want string }{
+		"no file_base": {"file_areas:\n  - tag: X\n", "file_base is not set"},
+		"twice":        {"paths:\n  file_base: /f\nfile_areas:\n  - tag: X\n  - tag: x\n", "used twice"},
+		"not a link":   {"paths:\n  file_base: /f\nfile_areas:\n  - tag: X\n    links: [2:9999/1]\n", "not a link"},
+		"pass path":    {"paths:\n  file_base: /f\nfile_areas:\n  - tag: X\n    passthrough: true\n    path: /x\n", "has no path"},
+		"slash":        {"paths:\n  file_base: /f\nfile_areas:\n  - tag: ../X\n", "cannot contain"},
+	} {
+		_, err := Parse([]byte(sampleWith(c.yaml)))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}

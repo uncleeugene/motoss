@@ -1,0 +1,538 @@
+package toss
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/tic"
+)
+
+// FileAreaStats counts what happened in one file area.
+type FileAreaStats struct {
+	Received  int   `json:"received,omitempty"`  // files from links, dupes not counted
+	Bytes     int64 `json:"bytes,omitempty"`     // their size
+	Forwarded int   `json:"forwarded,omitempty"` // copies sent to links
+}
+
+func (st *Stats) fileArea(tag string) *FileAreaStats {
+	if st.FileAreas == nil {
+		st.FileAreas = map[string]*FileAreaStats{}
+	}
+	a := st.FileAreas[tag]
+	if a == nil {
+		a = &FileAreaStats{}
+		st.FileAreas[tag] = a
+	}
+	return a
+}
+
+// TossTics processes the TIC files in both inbounds, oldest first: it
+// checks each, stores its file in the file area (unless the area is
+// passthrough) and sends it on to the area's other links. A TIC whose file
+// has not arrived yet waits for a later run (up to StaleTic).
+//
+// TICs are checked as htick does: the sender (From) must be a link
+// subscribed to the area, the TIC password must match the link's, and the
+// file must have the size and CRC the TIC gives. A TIC whose Path shows it
+// has been here before is a duplicate and is dropped with its file.
+// Rejected TICs are renamed .bad or .sec; their files stay in the inbound.
+func (t *Tosser) TossTics(st *Stats) error {
+	for _, in := range []struct {
+		dir    string
+		secure bool
+	}{{t.cfg.SecureInbound, true}, {t.cfg.InsecureInbound, false}} {
+		if in.dir == "" {
+			continue
+		}
+		files, err := oldestFirst(in.dir)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			if strings.EqualFold(filepath.Ext(f), ".tic") {
+				if err := t.tossTic(f, in.secure, st); err != nil {
+					return fmt.Errorf("tic: %s: %w", filepath.Base(f), err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (t *Tosser) tossTic(path string, secure bool, st *Stats) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	tk, err := tic.Parse(data)
+	if err != nil {
+		t.reject(path, ".bad", err.Error(), st)
+		return nil
+	}
+	from, err := ftn.ParseAddr(tk.From)
+	if err != nil {
+		t.reject(path, ".bad", fmt.Sprintf("From %q is not an address", tk.From), st)
+		return nil
+	}
+	link := t.cfg.link(from)
+	if link == nil {
+		t.reject(path, ".sec", fmt.Sprintf("TIC from %s, which is not a link", from), st)
+		return nil
+	}
+	if tk.To != "" {
+		if to, err := ftn.ParseAddr(tic.ToAddr(tk.To)); err == nil && !t.cfg.isOurs(to) {
+			t.reject(path, ".bad", fmt.Sprintf("TIC for %s, not for this system", to), st)
+			return nil
+		}
+	}
+	switch pw := link.ticPassword(); {
+	case pw != "" && !strings.EqualFold(strings.TrimSpace(tk.Pw), pw):
+		t.reject(path, ".sec", fmt.Sprintf("wrong TIC password from %s", from), st)
+		return nil
+	case pw == "" && !secure:
+		t.reject(path, ".sec", fmt.Sprintf("TIC from %s in the insecure inbound, and the link has no password", from), st)
+		return nil
+	}
+
+	file, err := findFile(filepath.Dir(path), tk.File)
+	if err != nil {
+		return err
+	}
+	if file == "" {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if t.Now().Sub(info.ModTime()) > t.cfg.StaleTic {
+			t.reject(path, ".bad", fmt.Sprintf("its file %s never arrived", tk.File), st)
+		} else {
+			t.Log.Printf("tic: %s waits for its file %s", filepath.Base(path), tk.File)
+		}
+		return nil
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		return err
+	}
+	if tk.Size >= 0 && info.Size() != tk.Size {
+		t.reject(path, ".bad", fmt.Sprintf("%s has %d bytes, the TIC says %d", filepath.Base(file), info.Size(), tk.Size), st)
+		return nil
+	}
+	if tk.HasCRC {
+		crc, err := crcFile(file)
+		if err != nil {
+			return err
+		}
+		if crc != tk.CRC {
+			t.reject(path, ".bad", fmt.Sprintf("%s has CRC %08X, the TIC says %08X", filepath.Base(file), crc, tk.CRC), st)
+			return nil
+		}
+	}
+
+	area := t.cfg.fileArea(tk.Area)
+	if area == nil {
+		if !link.FileAutoCreate {
+			t.reject(path, ".bad", "unknown file area "+strings.ToUpper(tk.Area), st)
+			return nil
+		}
+		if area, err = t.autoCreateFileArea(tk, link, st); err != nil {
+			return err
+		}
+	}
+	if !area.subscribed(link.Addr) {
+		t.reject(path, ".bad", fmt.Sprintf("%s is not subscribed to file area %s", link.Addr, strings.ToUpper(area.Tag)), st)
+		return nil
+	}
+	for _, p := range tk.Path {
+		if a, err := ftn.ParseAddr(tic.PathAddr(p)); err == nil && t.cfg.isOurs(a) {
+			t.Log.Printf("tic: %s in %s from %s has been here before; dropped", tk.File, area.Tag, from)
+			st.FileDupes++
+			if err := os.Remove(file); err != nil {
+				return err
+			}
+			return os.Remove(path)
+		}
+	}
+
+	stored := ""
+	if !area.Passthrough {
+		dir := t.cfg.fileAreaDir(area)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		if err := t.replaceFiles(dir, tk.Replaces, tk.File, st); err != nil {
+			return err
+		}
+		stored = filepath.Join(dir, tk.File)
+		if err := linkOrCopy(file, stored); err != nil {
+			return err
+		}
+		if err := setDescription(dir, tk.File, tk.Description()); err != nil {
+			return err
+		}
+	}
+	if err := t.forwardFile(area, tk, link, file, stored, st); err != nil {
+		return err
+	}
+
+	t.Log.Printf("tic: %s (%d bytes) in %s from %s", tk.File, info.Size(), area.Tag, from)
+	st.Tics++
+	st.FileBytes += info.Size()
+	fa := st.fileArea(area.Tag)
+	fa.Received++
+	fa.Bytes += info.Size()
+	st.link(from).FilesIn++
+	// The file and the TIC go last: if anything above failed, the next run
+	// tries again.
+	if err := os.Remove(file); err != nil {
+		return err
+	}
+	return os.Remove(path)
+}
+
+// forwardFile sends the file to the area's links that do not have it: for
+// each, a TIC in its outbound directory, and the flow file lines for both
+// queued in the temporary outbound (Pack adds them when the link is not
+// busy). A stored file is sent from the area and stays there; for a
+// passthrough area each link gets a link of the file in PassFileDir that
+// the mailer removes after sending.
+func (t *Tosser) forwardFile(area *FileArea, tk *tic.Tic, from *Link, file, stored string, st *Stats) error {
+	seen := map[string]bool{}
+	var seenBy []string
+	addSeen := func(s string) {
+		a, err := ftn.ParseAddr(s)
+		if err != nil {
+			return
+		}
+		if k := key4D(a); !seen[k] {
+			seen[k] = true
+			seenBy = append(seenBy, s)
+		}
+	}
+	for _, s := range tk.SeenBy {
+		addSeen(s)
+	}
+	var targets []*Link
+	for _, la := range area.Links {
+		if la.Is4D(from.Addr) || seen[key4D(la)] {
+			continue
+		}
+		l := t.cfg.link(la)
+		if l == nil {
+			st.Warnings = append(st.Warnings, fmt.Sprintf("file area %s: subscriber %s is not a link", area.Tag, la))
+			continue
+		}
+		targets = append(targets, l)
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+
+	our := area.AKA
+	if our.Zone == 0 {
+		our = t.cfg.main()
+	}
+	now := t.Now().UTC()
+	path := append(append([]string(nil), tk.Path...),
+		fmt.Sprintf("%s %d %s", our, now.Unix(), now.Format("Mon Jan 02 15:04:05 2006 UTC")))
+	addSeen(our.String())
+	addSeen(from.Addr.String())
+	for _, l := range targets {
+		addSeen(l.Addr.String())
+	}
+
+	for _, l := range targets {
+		src, prefix := stored, "" // sent from the area, which keeps it
+		if area.Passthrough {
+			src, prefix = filepath.Join(t.cfg.PassFileDir, addrDirName(l.Addr), tk.File), "^"
+			if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+				return err
+			}
+			if err := linkOrCopy(file, src); err != nil {
+				return err
+			}
+		}
+		out := *tk
+		out.From = our.String()
+		if area.AKA.Zone == 0 {
+			out.From = t.cfg.ourAKA(l).String()
+		}
+		out.To = l.Addr.String()
+		out.Pw = l.ticPassword()
+		out.Created = "by " + t.cfg.ProductName
+		out.Path, out.SeenBy = path, seenBy
+		ticPath, err := t.writeOutTic(l, out.Bytes())
+		if err != nil {
+			return err
+		}
+		if err := t.queueFlow(l, []string{prefix + src, "^" + ticPath}); err != nil {
+			return err
+		}
+		st.FilesForwarded++
+		st.fileArea(area.Tag).Forwarded++
+		st.link(l.Addr).FilesOut++
+	}
+	return nil
+}
+
+// writeOutTic writes a TIC for a link into its outbound directory under a
+// new name. The mailer sends it once it is in a flow file.
+func (t *Tosser) writeOutTic(l *Link, data []byte) (string, error) {
+	dir, _ := t.ob.Dir(l.Addr)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	for {
+		var r [4]byte
+		rand.Read(r[:])
+		path := filepath.Join(dir, hex.EncodeToString(r[:])+".tic")
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, err = f.Write(data)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			os.Remove(path)
+			return "", err
+		}
+		return path, nil
+	}
+}
+
+// queueFlow leaves flow file lines for a link in the temporary outbound,
+// for Pack to add.
+func (t *Tosser) queueFlow(l *Link, lines []string) error {
+	if err := os.MkdirAll(t.cfg.TempOutbound, 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join(t.cfg.TempOutbound, strings.TrimSuffix(tempName(l.Addr, "f", l.FileFlavor), ".pkt")+".flow")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// packFlow adds the lines of a queued flow job to the link's flow file.
+func (t *Tosser) packFlow(a ftn.Addr, it packItem) error {
+	data, err := os.ReadFile(it.path)
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			if err := t.ob.AddToFlow(a, it.flavor, line); err != nil {
+				return err
+			}
+		}
+	}
+	return os.Remove(it.path)
+}
+
+func (t *Tosser) autoCreateFileArea(tk *tic.Tic, link *Link, st *Stats) (*FileArea, error) {
+	a := link.FileAutoCreateArea
+	a.Tag = strings.ToUpper(tk.Area)
+	// The description goes into the configuration, which is UTF-8; one in
+	// another character set is left out.
+	if a.Description == "" && utf8.ValidString(tk.AreaDesc) {
+		a.Description = tk.AreaDesc
+	}
+	a.Links = []ftn.Addr{link.Addr}
+	if t.OnChange != nil {
+		if err := t.OnChange([]Change{{Tag: a.Tag, NewFileArea: &a}}); err != nil {
+			return nil, err
+		}
+	}
+	t.cfg.FileAreas = append(t.cfg.FileAreas, a)
+	st.AutoCreated = append(st.AutoCreated, a.Tag)
+	t.Log.Printf("created file area %s for %s", a.Tag, link.Addr)
+	return &t.cfg.FileAreas[len(t.cfg.FileAreas)-1], nil
+}
+
+// replaceFiles removes the files of an area that a new file replaces: the
+// ones matching the TIC's Replaces pattern (wildcards * and ?, any case),
+// and a file with the new one's name in another case.
+func (t *Tosser) replaceFiles(dir, pattern, name string, st *Stats) error {
+	if strings.ContainsAny(pattern, `/\:`) {
+		st.Warnings = append(st.Warnings, fmt.Sprintf("%s: Replaces %q is not a file name pattern; ignored", name, pattern))
+		pattern = ""
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		n := e.Name()
+		if !e.Type().IsRegular() || strings.EqualFold(n, filesBBS) || n == name {
+			continue
+		}
+		match := strings.EqualFold(n, name)
+		if !match && pattern != "" {
+			match, _ = filepath.Match(strings.ToLower(pattern), strings.ToLower(n))
+		}
+		if !match {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, n)); err != nil {
+			return err
+		}
+		if err := setDescription(dir, n, nil); err != nil {
+			return err
+		}
+		t.Log.Printf("tic: %s replaces %s", name, n)
+	}
+	return nil
+}
+
+const filesBBS = "files.bbs"
+
+// setDescription replaces the entry of a file in the directory's files.bbs
+// with desc; nil desc removes the entry. An entry is a line starting with
+// the file name; the lines after it that start with a space, a tab, "+"
+// or "|" continue its description.
+func setDescription(dir, name string, desc []string) error {
+	path := filepath.Join(dir, filesBBS)
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	eol := "\r\n"
+	if len(data) > 0 && !bytes.Contains(data, []byte("\r\n")) {
+		eol = "\n"
+	}
+	if len(data) == 0 && desc == nil {
+		return nil
+	}
+	var out []string
+	skipping := false
+	text := strings.TrimSuffix(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	for _, l := range strings.Split(text, "\n") {
+		if l == "" {
+			skipping = false
+			if len(data) > 0 {
+				out = append(out, l)
+			}
+			continue
+		}
+		if skipping && strings.ContainsAny(l[:1], " \t+|") {
+			continue
+		}
+		first, _, _ := strings.Cut(strings.TrimLeft(l, " \t"), " ")
+		skipping = strings.EqualFold(first, name) && !strings.ContainsAny(l[:1], " \t+|")
+		if !skipping {
+			out = append(out, l)
+		}
+	}
+	if desc != nil {
+		entry := name
+		if len(desc) > 0 {
+			entry += " " + desc[0]
+		}
+		out = append(out, entry)
+		indent := strings.Repeat(" ", len(name)+1)
+		for i := 1; i < len(desc); i++ {
+			out = append(out, indent+desc[i])
+		}
+	}
+	var b strings.Builder
+	for _, l := range out {
+		b.WriteString(l + eol)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(b.String()), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// findFile finds a file in dir by name, in any case. It returns "" if
+// there is none.
+func findFile(dir, name string) (string, error) {
+	p := filepath.Join(dir, name)
+	if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
+		return p, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		if e.Type().IsRegular() && strings.EqualFold(e.Name(), name) {
+			return filepath.Join(dir, e.Name()), nil
+		}
+	}
+	return "", nil
+}
+
+func crcFile(path string) (uint32, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	h := crc32.NewIEEE()
+	if _, err := io.Copy(h, f); err != nil {
+		return 0, err
+	}
+	return h.Sum32(), nil
+}
+
+// linkOrCopy puts a copy of src at dst, replacing what is there: a hard
+// link where the file system allows, a copy otherwise.
+func linkOrCopy(src, dst string) error {
+	if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if os.Link(src, dst) == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := dst + ".tmp"
+	out, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, dst)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
+}
+
+func key4D(a ftn.Addr) string {
+	return fmt.Sprintf("%d:%d/%d.%d", a.Zone, a.Net, a.Node, a.Point)
+}
+
+// addrDirName is a directory name for a system: "2.5083.85.1".
+func addrDirName(a ftn.Addr) string {
+	return fmt.Sprintf("%d.%d.%d.%d", a.Zone, a.Net, a.Node, a.Point)
+}

@@ -197,3 +197,70 @@ func TestImportRealConfig(t *testing.T) {
 	}
 	t.Logf("notes:\n%s", strings.Join(res.Notes, "\n"))
 }
+
+func TestImportFileEchoes(t *testing.T) {
+	dir := t.TempDir()
+	main := write(t, dir, "husky.cfg", `
+address 2:5083/85
+inbound /in/unprot
+protinbound /in
+tempinbound /in/temp
+outbound /out/outbound
+msgbasedir /data/mail/echomail
+netmailarea NETMAIL /data/netmail -b squish
+badarea BAD /data/bad -b squish
+FileAreaBaseDir /data/files
+PassFileAreaDir /data/files/pass
+linkdefaults begin
+filefixautocreatedefaults -g FILES
+linkdefaults end
+link Uplink
+aka 2:5083/444
+password up4
+ticpwd tic4
+fileEchoFlavour hold
+filefixautocreate on
+link Point
+aka 2:5083/85.1
+password sess1
+pktpwd pkt1
+FileArea NODEDIFF /data/files/nodediff -g FILES -d "Nodelist diffs" 2:5083/444 2:5083/85.1
+FileArea MY.FILES /srv/myfiles -a 2:5083/85 -p 30 2:5083/444
+FileArea FIDO.SOFT passthrough 2:5083/444 2:5083/85.1
+`)
+	res, err := Import(main, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := res.Config
+	if _, err := c.Toss(); err != nil {
+		t.Fatalf("converted configuration is invalid: %v", err)
+	}
+	if c.Paths.FileBase != "/data/files" || c.Paths.PassFileDir != "/data/files/pass" || len(c.FileAreas) != 3 {
+		t.Fatalf("paths %+v, file areas %+v", c.Paths, c.FileAreas)
+	}
+	nd, my, soft := c.FileAreas[0], c.FileAreas[1], c.FileAreas[2]
+	if nd.Path != "" || nd.Group != "FILES" || nd.Description != "Nodelist diffs" || len(nd.Links) != 2 {
+		t.Errorf("NODEDIFF: %+v", nd)
+	}
+	if my.Path != "/srv/myfiles" || my.AKA != "" {
+		t.Errorf("MY.FILES keeps its own path and drops the main address as aka: %+v", my)
+	}
+	if !soft.Passthrough || soft.Path != "" {
+		t.Errorf("FIDO.SOFT: %+v", soft)
+	}
+	up, pt := c.Links[0], c.Links[1]
+	if up.TicPassword != "tic4" || up.FileFlavor != "hold" || up.FileAutoCreate == nil || !*up.FileAutoCreate {
+		t.Errorf("uplink: %+v", up)
+	}
+	// htick checks TICs against the session password, not pktpwd.
+	if pt.Password != "pkt1" || pt.TicPassword != "sess1" {
+		t.Errorf("point: password %q, tic password %q", pt.Password, pt.TicPassword)
+	}
+	if c.LinkDefaults.FileAutoCreateArea == nil || c.LinkDefaults.FileAutoCreateArea.Group != "FILES" || up.FileAutoCreateArea != nil {
+		t.Errorf("file autocreate defaults: %+v, on the link %+v", c.LinkDefaults.FileAutoCreateArea, up.FileAutoCreateArea)
+	}
+	if notes := strings.Join(res.Notes, "\n"); !strings.Contains(notes, "MY.FILES: -p (purge)") || strings.Contains(notes, "tic4") {
+		t.Errorf("notes:\n%s", notes)
+	}
+}

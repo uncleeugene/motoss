@@ -52,16 +52,31 @@ func tempName(a ftn.Addr, kind string, flavor bso.Flavor) string {
 	return fmt.Sprintf("%d.%d.%d.%d_%s_%s_%s.pkt", a.Zone, a.Net, a.Node, a.Point, kind, flavor, hex.EncodeToString(r[:]))
 }
 
+// parseTempName reads the name of a packet ("e" echomail or "n" netmail,
+// .pkt) or of queued flow file lines ("f", .flow) in the temporary
+// outbound.
 func parseTempName(name string) (a ftn.Addr, kind string, flavor bso.Flavor, ok bool) {
-	parts := strings.Split(strings.TrimSuffix(name, ".pkt"), "_")
-	if len(parts) != 4 || !strings.HasSuffix(name, ".pkt") {
+	ext := filepath.Ext(name)
+	if ext != ".pkt" && ext != ".flow" {
+		return a, "", "", false
+	}
+	parts := strings.Split(strings.TrimSuffix(name, ext), "_")
+	if len(parts) != 4 {
 		return a, "", "", false
 	}
 	if _, err := fmt.Sscanf(parts[0], "%d.%d.%d.%d", &a.Zone, &a.Net, &a.Node, &a.Point); err != nil {
 		return a, "", "", false
 	}
 	f, err := bso.ParseFlavor(parts[2])
-	return a, parts[1], f, err == nil && (parts[1] == "e" || parts[1] == "n")
+	kindOK := (ext == ".pkt" && (parts[1] == "e" || parts[1] == "n")) || (ext == ".flow" && parts[1] == "f")
+	return a, parts[1], f, err == nil && kindOK
+}
+
+// packItem is a file in the temporary outbound waiting for Pack.
+type packItem struct {
+	path   string
+	kind   string
+	flavor bso.Flavor
 }
 
 // writeOutbox writes the collected messages as packets into the temporary
@@ -121,7 +136,8 @@ func (t *Tosser) writeOutbox(o *outbox) error {
 
 // Pack moves the packets in the temporary outbound into the outbound:
 // echomail packets into the link's bundle (listed in its flow file, to be
-// truncated after sending), netmail into its netmail packet. A link whose
+// truncated after sending), netmail into its netmail packet, and the
+// queued lines for file echoes into the link's flow file. A link whose
 // busy flag is set is skipped and tried again next time.
 func (t *Tosser) Pack(st *Stats) error {
 	entries, err := os.ReadDir(t.cfg.TempOutbound)
@@ -131,12 +147,7 @@ func (t *Tosser) Pack(st *Stats) error {
 	if err != nil {
 		return err
 	}
-	type item struct {
-		path   string
-		kind   string
-		flavor bso.Flavor
-	}
-	byLink := map[string][]item{}
+	byLink := map[string][]packItem{}
 	addrs := map[string]ftn.Addr{}
 	for _, e := range entries {
 		a, kind, flavor, ok := parseTempName(e.Name())
@@ -145,7 +156,7 @@ func (t *Tosser) Pack(st *Stats) error {
 		}
 		k := a.String()
 		addrs[k] = a
-		byLink[k] = append(byLink[k], item{filepath.Join(t.cfg.TempOutbound, e.Name()), kind, flavor})
+		byLink[k] = append(byLink[k], packItem{filepath.Join(t.cfg.TempOutbound, e.Name()), kind, flavor})
 	}
 	keys := make([]string, 0, len(byLink))
 	for k := range byLink {
@@ -183,6 +194,13 @@ func (t *Tosser) Pack(st *Stats) error {
 				}
 				continue
 			}
+			if it.kind == "f" {
+				if err := t.packFlow(a, it); err != nil {
+					unlock()
+					return err
+				}
+				continue
+			}
 			if err := t.packNetmail(a, it.flavor, it.path); err != nil {
 				unlock()
 				return err
@@ -197,7 +215,7 @@ func (t *Tosser) Pack(st *Stats) error {
 		unlock()
 		packed := 0
 		for _, it := range items {
-			if it.kind == "n" || t.cfg.link(a) != nil {
+			if it.kind == "n" || (it.kind == "e" && t.cfg.link(a) != nil) {
 				packed++
 			}
 		}

@@ -24,6 +24,8 @@ type Change struct {
 	Unsubscribe bool
 	// NewArea is set for an area created from incoming echomail.
 	NewArea *Area
+	// NewFileArea is set for a file area created from an incoming TIC.
+	NewFileArea *FileArea
 }
 
 func (t *Tosser) isRobot(to []byte) bool {

@@ -1,9 +1,10 @@
 # motoss
 
 motoss is a FidoNet (FTN) tosser written in Go. It stores mail in a single
-SQLite file instead of Squish or JAM. It follows hpt's habits, imports an
-existing hpt configuration and moves Squish areas over, so a node can switch
-without starting from scratch.
+SQLite file instead of Squish or JAM, and processes file echoes. It follows
+the habits of hpt and htick, imports an existing Husky configuration and
+moves Squish areas over, so a node can switch without starting from
+scratch.
 
 motoss is early work: it runs on a test point, but has not yet replaced hpt
 on a busy node. Keep backups of your hpt setup while you try it.
@@ -20,6 +21,11 @@ on a busy node. Keep backups of your hpt setup while you try it.
 - An areafix robot with hpt's commands, including `%RESCAN`. Subscription
   changes are written back to the configuration file without losing its
   comments.
+- File echoes, as htick does them: checks incoming TICs (password, size,
+  CRC, loops), stores the files with their descriptions in `files.bbs`,
+  replaces older files, sends new ones on to subscribed links, and supports
+  passthrough file areas and creating file areas from incoming files.
+  There is no FileFix robot yet.
 - Purges old messages using each area's age and size limits.
 - Runs safely alongside other runs: a second motoss waits for the first one
   to finish.
@@ -97,6 +103,7 @@ steps after it to run them in order in a single run:
 | Step    | What it does |
 |---------|--------------|
 | `toss`  | Toss the inbound: store, forward and route mail, answer areafix. |
+| `tic`   | Process file echoes: check incoming TICs, store the files and send them on. |
 | `scan`  | Send messages written on this system, including areafix replies. |
 | `pack`  | Move packets waiting in the temporary outbound into the outbound. |
 | `purge` | Remove old messages by the areas' `purge_days` and `max_messages`. |
@@ -105,6 +112,7 @@ Every run ends by packing the outbound. Typical calls:
 
 ```
 motoss -c motoss.yaml toss scan    # after a mailer session
+motoss -c motoss.yaml toss tic scan  # the same, with file echoes
 motoss -c motoss.yaml scan         # after writing mail in an editor
 motoss -c motoss.yaml purge        # once a day, from cron
 ```
@@ -115,6 +123,25 @@ Flags go before the extra steps: `motoss toss -c motoss.yaml scan` works,
 If another run is working, motoss waits for it to finish, by default for up
 to 10 minutes (set this with `--wait`). motoss logs to the screen and,
 if `log_file` is set, to that file as well.
+
+## File echoes
+
+File areas are set up under `file_areas` in the configuration, with
+`paths.file_base` as their home; [motoss.example.yaml](motoss.example.yaml)
+explains the options. `import-hpt` converts htick's `FileArea`,
+`FileAreaBaseDir`, `PassFileAreaDir` and each link's `ticpwd`,
+`fileEchoFlavour` and `fileFixAutoCreate`.
+
+The `tic` step only accepts a TIC from a link subscribed to its area, with
+that link's TIC password and a file of the right size and CRC. Rejected
+TICs are renamed `.bad` or `.sec`, as rejected packets are, and their
+files stay in the inbound. A TIC that comes before its file waits for it
+for up to two days.
+
+Files for links are queued like mail: a link that is in a session with the
+mailer gets its files at the next run. Each link gets its own TIC, which
+the mailer deletes once it is sent. Files of stored areas are sent from
+the area; files of passthrough areas are deleted after sending.
 
 ## Posting messages and statistics
 

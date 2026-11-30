@@ -15,13 +15,14 @@ import (
 
 // Edit is a change the tosser makes to the configuration: a link
 // subscribed to or unsubscribed from an area (areafix), or a new area
-// (created from incoming echomail).
+// (created from incoming echomail) or file area (from an incoming TIC).
 type Edit struct {
 	Tag         string
 	Link        string // address; for Subscribe and Unsubscribe
 	Subscribe   bool
 	Unsubscribe bool
 	NewArea     *AreaConfig
+	NewFileArea *FileAreaConfig
 }
 
 // Apply makes edits to the configuration file at path, keeping its
@@ -41,12 +42,29 @@ func Apply(path string, edits []Edit) error {
 		return fmt.Errorf("config: %s: not a configuration", path)
 	}
 	root := doc.Content[0]
-	areas := valueOf(root, "areas")
-	if areas == nil {
-		areas = &yaml.Node{Kind: yaml.SequenceNode}
-		root.Content = append(root.Content, scalar("areas"), areas)
+	// A section is added to the file only when an edit needs it.
+	section := func(key string) *yaml.Node {
+		n := valueOf(root, key)
+		if n == nil {
+			n = &yaml.Node{Kind: yaml.SequenceNode}
+			root.Content = append(root.Content, scalar(key), n)
+		}
+		return n
 	}
 	for _, e := range edits {
+		if e.NewFileArea != nil {
+			fileAreas := section("file_areas")
+			if findArea(fileAreas, e.NewFileArea.Tag) != nil {
+				continue
+			}
+			var n yaml.Node
+			if err := n.Encode(e.NewFileArea); err != nil {
+				return err
+			}
+			fileAreas.Content = append(fileAreas.Content, &n)
+			continue
+		}
+		areas := section("areas")
 		if e.NewArea != nil {
 			if findArea(areas, e.NewArea.Tag) != nil {
 				continue
@@ -174,6 +192,17 @@ func (c *Config) EditsFor(changes []toss.Change) []Edit {
 				ac.DupeHistory = a.DupeHistory
 			}
 			e = Edit{Tag: a.Tag, NewArea: &ac}
+		}
+		if a := ch.NewFileArea; a != nil {
+			fc := FileAreaConfig{Tag: a.Tag, Description: a.Description, Path: a.Path, Passthrough: a.Passthrough,
+				FileAreaSettings: FileAreaSettings{Group: a.Group}}
+			if a.AKA.Zone != 0 {
+				fc.AKA = a.AKA.String()
+			}
+			for _, l := range a.Links {
+				fc.Links = append(fc.Links, l.String())
+			}
+			e = Edit{Tag: a.Tag, NewFileArea: &fc}
 		}
 		out = append(out, e)
 	}

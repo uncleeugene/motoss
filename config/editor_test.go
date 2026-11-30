@@ -93,3 +93,30 @@ func TestApplyRefusesInvalidResult(t *testing.T) {
 		t.Error("edit of a missing area accepted")
 	}
 }
+
+func TestApplyNewFileArea(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "motoss.yaml")
+	text := strings.Replace(commented, "  message_base: /m.sqlite\n", "  message_base: /m.sqlite\n  file_base: /files\n", 1)
+	os.WriteFile(path, []byte(text), 0o600)
+	c, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := ftn.Addr{Zone: 2, Net: 5083, Node: 444}
+	for i := 0; i < 2; i++ { // the second time changes nothing
+		edits := c.EditsFor([]toss.Change{{Tag: "NODEDIFF", NewFileArea: &toss.FileArea{Tag: "NODEDIFF", Group: "FILES", Links: []ftn.Addr{up}}}})
+		if err := Apply(path, edits); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c2, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c2.FileAreas) != 1 || c2.FileAreas[0].Tag != "NODEDIFF" || c2.FileAreas[0].Group != "FILES" || c2.FileAreas[0].Links[0] != "2:5083/444" {
+		t.Errorf("file areas after the edit: %+v", c2.FileAreas)
+	}
+	if out, _ := os.ReadFile(path); !strings.Contains(string(out), "# Russian home talk") {
+		t.Error("comments lost")
+	}
+}

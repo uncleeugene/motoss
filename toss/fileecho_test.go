@@ -1,0 +1,349 @@
+package toss
+
+import (
+	"fmt"
+	"hash/crc32"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/uncleeugene/motoss/bso"
+	"github.com/uncleeugene/motoss/tic"
+)
+
+// newFileEnv is newEnv with two file echoes: NODEDIFF, stored, and
+// PASS.FILES, passthrough. 2:5083/444 has its own TIC password; the
+// others use their packet passwords.
+func newFileEnv(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t, "pw444")
+	e.cfg.FileBase = filepath.Join(e.dir, "files")
+	e.cfg.FileAreas = []FileArea{
+		{Tag: "NODEDIFF", Links: addrs("2:5083/444", "2:5083/1", "2:5083/85.1")},
+		{Tag: "PASS.FILES", Passthrough: true, Links: addrs("2:5083/444", "2:5083/85.1", "2:5083/85.2")},
+	}
+	e.cfg.Links[1].TicPassword = "TICPW"
+	e.rebuild()
+	return e
+}
+
+func (e *env) rebuild() {
+	e.t.Helper()
+	var err error
+	e.ts, err = New(e.cfg, e.base)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.ts.Now = func() time.Time { return friday }
+}
+
+// dropFile puts a file and its TIC into the secure inbound; extra lines
+// are added to the TIC.
+func (e *env) dropFile(area, name, content, from, pw string, extra ...string) string {
+	e.t.Helper()
+	if err := os.WriteFile(filepath.Join(e.cfg.SecureInbound, name), []byte(content), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+	return e.dropTic(area, name, content, from, pw, extra...)
+}
+
+func (e *env) dropTic(area, name, content, from, pw string, extra ...string) string {
+	e.t.Helper()
+	text := fmt.Sprintf("Area %s\r\nFile %s\r\nDesc %s for testing\r\nSize %d\r\nCrc %08X\r\nOrigin 2:5020/1\r\nFrom %s\r\nTo 2:5083/85\r\nPath 2:5020/1 1764000000 Mon Nov 24 16:00:00 2026 UTC\r\nSeenby 2:5020/1\r\nSeenby %s\r\nPw %s\r\n",
+		area, name, name, len(content), crc32.ChecksumIEEE([]byte(content)), from, from, pw)
+	text += strings.Join(extra, "")
+	p := filepath.Join(e.cfg.SecureInbound, strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))+".tic")
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+// sentFiles reads a system's flow file: the files sent (without prefixes)
+// and the TICs among them, parsed.
+func (e *env) sentFiles(a string, f bso.Flavor) (lines []string, tics []*tic.Tic) {
+	e.t.Helper()
+	data, err := os.ReadFile(e.ts.ob.FlowPath(addr(a), f))
+	if err != nil {
+		return nil, nil
+	}
+	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		lines = append(lines, l)
+		if strings.HasSuffix(l, ".tic") {
+			raw, err := os.ReadFile(strings.TrimPrefix(l, "^"))
+			if err != nil {
+				e.t.Fatalf("TIC in the flow file of %s: %v", a, err)
+			}
+			tk, err := tic.Parse(raw)
+			if err != nil {
+				e.t.Fatal(err)
+			}
+			tics = append(tics, tk)
+		}
+	}
+	return lines, tics
+}
+
+func inboundLeft(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, _ := os.ReadDir(dir)
+	var out []string
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+func TestTicStoredAndForwarded(t *testing.T) {
+	e := newFileEnv(t)
+	e.dropFile("NODEDIFF", "NODEDIFF.Z48", "diff 48", "2:5083/444", "ticpw")
+	st := e.run()
+
+	if st.Tics != 1 || st.FileBytes != 7 || st.FilesForwarded != 2 || st.FileAreas["NODEDIFF"].Received != 1 {
+		t.Errorf("stats: %+v %+v", st, st.FileAreas["NODEDIFF"])
+	}
+	if left := inboundLeft(t, e.cfg.SecureInbound); len(left) != 0 {
+		t.Errorf("left in the inbound: %v", left)
+	}
+	stored := filepath.Join(e.dir, "files", "nodediff", "NODEDIFF.Z48")
+	if data, err := os.ReadFile(stored); err != nil || string(data) != "diff 48" {
+		t.Fatalf("stored file: %q, %v", data, err)
+	}
+	bbs, _ := os.ReadFile(filepath.Join(e.dir, "files", "nodediff", "files.bbs"))
+	if string(bbs) != "NODEDIFF.Z48 NODEDIFF.Z48 for testing\r\n" {
+		t.Errorf("files.bbs: %q", bbs)
+	}
+
+	lines, tics := e.sentFiles("2:5083/1", bso.Normal)
+	if len(lines) != 2 || lines[0] != stored || !strings.HasPrefix(lines[1], "^") || len(tics) != 1 {
+		t.Fatalf("flow file of 2:5083/1: %q", lines)
+	}
+	tk := tics[0]
+	if tk.From != "2:5083/85" || tk.To != "2:5083/1" || tk.Pw != "pw1" || tk.Origin != "2:5020/1" || tk.Area != "NODEDIFF" {
+		t.Errorf("TIC for 2:5083/1: %+v", tk)
+	}
+	if len(tk.Path) != 2 || tic.PathAddr(tk.Path[1]) != "2:5083/85" || tk.Path[1] != fmt.Sprintf("2:5083/85 %d Fri Nov 27 12:00:00 2026 UTC", friday.Unix()) {
+		t.Errorf("Path: %q", tk.Path)
+	}
+	if want := []string{"2:5020/1", "2:5083/444", "2:5083/85", "2:5083/1", "2:5083/85.1"}; !reflect.DeepEqual(tk.SeenBy, want) {
+		t.Errorf("Seenby %q, want %q", tk.SeenBy, want)
+	}
+	// The point gets it too; the sender does not.
+	if _, tics := e.sentFiles("2:5083/85.1", bso.Normal); len(tics) != 1 || tics[0].Pw != "pt1" {
+		t.Errorf("2:5083/85.1 got %d TICs", len(tics))
+	}
+	if lines, _ := e.sentFiles("2:5083/444", bso.Normal); len(lines) != 0 {
+		t.Errorf("the sender got the file back: %q", lines)
+	}
+	if st.Links["2:5083/444"].FilesIn != 1 || st.Links["2:5083/1"].FilesOut != 1 {
+		t.Errorf("link stats: %+v %+v", st.Links["2:5083/444"], st.Links["2:5083/1"])
+	}
+}
+
+func TestTicReplaces(t *testing.T) {
+	e := newFileEnv(t)
+	dir := filepath.Join(e.dir, "files", "nodediff")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "nodediff.z41"), []byte("old"), 0o644)
+	os.WriteFile(filepath.Join(dir, "readme.txt"), []byte("keep"), 0o644)
+	os.WriteFile(filepath.Join(dir, "files.bbs"), []byte("nodediff.z41 Old diff\n             second line\n\nreadme.txt Read me\n"), 0o644)
+
+	e.dropFile("NODEDIFF", "nodediff.z48", "diff 48", "2:5083/444", "TICPW", "Replaces NODEDIFF.Z*\r\n")
+	e.run()
+	if _, err := os.Stat(filepath.Join(dir, "nodediff.z41")); !os.IsNotExist(err) {
+		t.Error("nodediff.z41 was not replaced")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "readme.txt")); err != nil {
+		t.Error("readme.txt was removed")
+	}
+	bbs, _ := os.ReadFile(filepath.Join(dir, "files.bbs"))
+	if want := "\nreadme.txt Read me\nnodediff.z48 nodediff.z48 for testing\n"; string(bbs) != want {
+		t.Errorf("files.bbs: %q, want %q", bbs, want)
+	}
+}
+
+func TestTicPassthrough(t *testing.T) {
+	e := newFileEnv(t)
+	e.dropFile("PASS.FILES", "tool.zip", "zipped", "2:5083/444", "TICPW")
+	st := e.run()
+	if st.Tics != 1 || st.FilesForwarded != 2 {
+		t.Errorf("stats: %+v", st)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "files", "pass.files")); !os.IsNotExist(err) {
+		t.Error("a passthrough area got a directory")
+	}
+	for _, a := range []string{"2:5083/85.1", "2:5083/85.2"} {
+		lines, tics := e.sentFiles(a, bso.Normal)
+		want := "^" + filepath.Join(e.dir, "files", "passthrough", addrDirName(addr(a)), "tool.zip")
+		if len(lines) != 2 || lines[0] != want || len(tics) != 1 {
+			t.Errorf("%s: flow %q, want %s first", a, lines, want)
+			continue
+		}
+		if data, _ := os.ReadFile(strings.TrimPrefix(lines[0], "^")); string(data) != "zipped" {
+			t.Errorf("%s: file to send holds %q", a, data)
+		}
+	}
+	if left := inboundLeft(t, e.cfg.SecureInbound); len(left) != 0 {
+		t.Errorf("left in the inbound: %v", left)
+	}
+}
+
+func TestTicRejected(t *testing.T) {
+	for _, c := range []struct {
+		name, area, from, pw, suffix string
+		tamper                       func(e *env, ticPath string)
+	}{
+		{name: "wrong password", area: "NODEDIFF", from: "2:5083/444", pw: "pw444", suffix: ".sec"},
+		{name: "not a link", area: "NODEDIFF", from: "2:5020/1", pw: "x", suffix: ".sec"},
+		{name: "not subscribed", area: "NODEDIFF", from: "2:5083/85.2", pw: "pt2", suffix: ".bad"},
+		{name: "unknown area", area: "NO.SUCH", from: "2:5083/444", pw: "TICPW", suffix: ".bad"},
+		{name: "bad crc", area: "NODEDIFF", from: "2:5083/444", pw: "TICPW", suffix: ".bad", tamper: func(e *env, _ string) {
+			os.WriteFile(filepath.Join(e.cfg.SecureInbound, "f.zip"), []byte("CONTENT"), 0o644)
+		}},
+		{name: "bad size", area: "NODEDIFF", from: "2:5083/444", pw: "TICPW", suffix: ".bad", tamper: func(e *env, _ string) {
+			os.WriteFile(filepath.Join(e.cfg.SecureInbound, "f.zip"), []byte("content+"), 0o644)
+		}},
+		{name: "not for us", area: "NODEDIFF", from: "2:5083/444", pw: "TICPW", suffix: ".bad", tamper: func(e *env, p string) {
+			data, _ := os.ReadFile(p)
+			os.WriteFile(p, []byte(strings.Replace(string(data), "To 2:5083/85", "To Sysop, 2:5083/86", 1)), 0o644)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newFileEnv(t)
+			p := e.dropFile(c.area, "f.zip", "content", c.from, c.pw)
+			if c.tamper != nil {
+				c.tamper(e, p)
+			}
+			st := e.run()
+			if _, err := os.Stat(p + c.suffix); err != nil || len(st.Rejected) != 1 || st.Tics != 0 {
+				t.Errorf("not set aside as %s: %v, %q", c.suffix, err, st.Rejected)
+			}
+			if _, err := os.Stat(filepath.Join(e.cfg.SecureInbound, "f.zip")); err != nil {
+				t.Errorf("the file was not left in the inbound: %v", err)
+			}
+		})
+	}
+}
+
+func TestTicInsecureInbound(t *testing.T) {
+	e := newFileEnv(t)
+	e.cfg.Links[0].Password = "" // 2:5083/1 has no password at all
+	e.rebuild()
+	// Both files and TICs arrive in the insecure inbound.
+	toInsecure := func(ticPath, file string) string {
+		n := filepath.Join(e.cfg.InsecureInbound, filepath.Base(ticPath))
+		os.Rename(ticPath, n)
+		os.Rename(filepath.Join(e.cfg.SecureInbound, file), filepath.Join(e.cfg.InsecureInbound, file))
+		return n
+	}
+	a := toInsecure(e.dropFile("NODEDIFF", "a.zip", "aaa", "2:5083/1", ""), "a.zip")
+	b := toInsecure(e.dropFile("NODEDIFF", "b.zip", "bbb", "2:5083/444", "TICPW"), "b.zip")
+	st := e.run()
+	if _, err := os.Stat(a + ".sec"); err != nil {
+		t.Errorf("a TIC without password in the insecure inbound was accepted")
+	}
+	if _, err := os.Stat(b); !os.IsNotExist(err) || st.Tics != 1 {
+		t.Errorf("a TIC with the right password in the insecure inbound was not accepted: %q", st.Rejected)
+	}
+}
+
+func TestTicWaitsForItsFile(t *testing.T) {
+	e := newFileEnv(t)
+	p := e.dropTic("NODEDIFF", "late.zip", "late", "2:5083/444", "TICPW")
+	if st := e.run(); st.Tics != 0 || len(st.Rejected) != 0 {
+		t.Fatalf("stats: %+v", st)
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatal("the TIC did not wait for its file")
+	}
+	os.WriteFile(filepath.Join(e.cfg.SecureInbound, "LATE.ZIP"), []byte("late"), 0o644)
+	if st := e.run(); st.Tics != 1 {
+		t.Fatalf("the file arrived (in upper case) but was not tossed: %q", st.Rejected)
+	}
+
+	p = e.dropTic("NODEDIFF", "never.zip", "never", "2:5083/444", "TICPW")
+	e.ts.Now = func() time.Time { return friday.Add(49 * time.Hour) }
+	os.Chtimes(p, friday, friday)
+	e.run()
+	if _, err := os.Stat(p + ".bad"); err != nil {
+		t.Error("a TIC whose file never came was not set aside")
+	}
+}
+
+func TestTicDupeAndSeenBy(t *testing.T) {
+	e := newFileEnv(t)
+	e.dropFile("NODEDIFF", "loop.zip", "loop", "2:5083/444", "TICPW", "Path 2:5083/85 1764000000 Mon Nov 24 16:00:00 2026 UTC\r\n")
+	e.dropFile("NODEDIFF", "seen.zip", "seen", "2:5083/444", "TICPW", "Seenby 2:5083/1\r\n")
+	st := e.run()
+	if st.FileDupes != 1 || st.Tics != 1 || st.FilesForwarded != 1 {
+		t.Errorf("stats: dupes %d, tics %d, forwarded %d", st.FileDupes, st.Tics, st.FilesForwarded)
+	}
+	if left := inboundLeft(t, e.cfg.SecureInbound); len(left) != 0 {
+		t.Errorf("left in the inbound: %v", left)
+	}
+	if lines, _ := e.sentFiles("2:5083/1", bso.Normal); len(lines) != 0 {
+		t.Errorf("2:5083/1 is in Seenby but got the file: %q", lines)
+	}
+}
+
+func TestTicAutoCreate(t *testing.T) {
+	e := newFileEnv(t)
+	e.cfg.Links[1].FileAutoCreate = true
+	e.cfg.Links[1].FileAutoCreateArea = FileArea{Group: "FIDO"}
+	e.rebuild()
+	var changes []Change
+	e.ts.OnChange = func(c []Change) error { changes = append(changes, c...); return nil }
+	e.dropFile("new.area", "x.zip", "x", "2:5083/444", "TICPW", "Areadesc A new area\r\n")
+	st := e.run()
+	if st.Tics != 1 || len(changes) != 1 || changes[0].NewFileArea == nil {
+		t.Fatalf("stats %+v, changes %+v", st, changes)
+	}
+	a := changes[0].NewFileArea
+	if a.Tag != "NEW.AREA" || a.Group != "FIDO" || a.Description != "A new area" || len(a.Links) != 1 || !a.Links[0].Is4D(addr("2:5083/444")) {
+		t.Errorf("created area: %+v", a)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "files", "new.area", "x.zip")); err != nil {
+		t.Error(err)
+	}
+}
+
+// A busy link's files wait in the temporary outbound, like its mail.
+func TestTicBusyLink(t *testing.T) {
+	e := newFileEnv(t)
+	unlock, err := e.ts.ob.Lock(addr("2:5083/1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.dropFile("NODEDIFF", "busy.zip", "busy", "2:5083/444", "TICPW")
+	st := e.run()
+	if lines, _ := e.sentFiles("2:5083/1", bso.Normal); len(lines) != 0 || len(st.Waiting) != 1 {
+		t.Fatalf("flow file of a busy link changed: %q; waiting %q", lines, st.Waiting)
+	}
+	unlock()
+	e.run()
+	if lines, tics := e.sentFiles("2:5083/1", bso.Normal); len(lines) != 2 || len(tics) != 1 {
+		t.Errorf("after the link was free: %q", lines)
+	}
+}
+
+func TestSetDescription(t *testing.T) {
+	dir := t.TempDir()
+	if err := setDescription(dir, "a.zip", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "files.bbs")); !os.IsNotExist(err) {
+		t.Error("removing from a missing files.bbs created it")
+	}
+	setDescription(dir, "a.zip", []string{"first", "second"})
+	setDescription(dir, "b.zip", []string{})
+	setDescription(dir, "A.ZIP", []string{"again"})
+	data, _ := os.ReadFile(filepath.Join(dir, "files.bbs"))
+	if want := "b.zip\r\nA.ZIP again\r\n"; string(data) != want {
+		t.Errorf("files.bbs: %q, want %q", data, want)
+	}
+}

@@ -31,6 +31,8 @@ type Config struct {
 	EchoAreas    []AreaConfig  `yaml:"areas"`
 	Routes       []RouteConfig `yaml:"routes,omitempty"`
 	Areafix      *Areafix      `yaml:"areafix,omitempty"`
+	// FileAreas are the file echoes.
+	FileAreas []FileAreaConfig `yaml:"file_areas,omitempty"`
 }
 
 // Areafix configures the areafix robot.
@@ -57,6 +59,11 @@ type Paths struct {
 	MessageBase     string `yaml:"message_base"`
 	LogFile         string `yaml:"log_file,omitempty"`
 	StatsFile       string `yaml:"stats_file,omitempty"`
+	// FileBase holds the file areas, a directory each; PassFileDir the
+	// files of passthrough file areas until they are sent (default:
+	// FileBase/passthrough).
+	FileBase    string `yaml:"file_base,omitempty"`
+	PassFileDir string `yaml:"pass_file_dir,omitempty"`
 }
 
 type SpecialAreas struct {
@@ -86,6 +93,10 @@ type LinkSettings struct {
 	AutoCreate            *bool         `yaml:"autocreate,omitempty"`
 	AutoCreateArea        *AreaSettings `yaml:"autocreate_area,omitempty"`
 	Groups                []string      `yaml:"groups,omitempty"`
+	// File echoes.
+	FileFlavor         string            `yaml:"file_flavor,omitempty"`
+	FileAutoCreate     *bool             `yaml:"file_autocreate,omitempty"`
+	FileAutoCreateArea *FileAreaSettings `yaml:"file_autocreate_area,omitempty"`
 }
 
 type LinkConfig struct {
@@ -95,7 +106,9 @@ type LinkConfig struct {
 	Password string `yaml:"password,omitempty"`
 	// AreafixPassword is for areafix requests (when that is implemented).
 	AreafixPassword string `yaml:"areafix_password,omitempty"`
-	LinkSettings    `yaml:",inline"`
+	// TicPassword is for TIC files (default: Password).
+	TicPassword  string `yaml:"tic_password,omitempty"`
+	LinkSettings `yaml:",inline"`
 }
 
 // AreaSettings are the settings an area can have; area_defaults gives them
@@ -120,6 +133,24 @@ type AreaConfig struct {
 	Passthrough  bool     `yaml:"passthrough,omitempty"`
 	Links        []string `yaml:"links,omitempty"`
 	AreaSettings `yaml:",inline"`
+}
+
+// FileAreaSettings are the settings a file area can have.
+type FileAreaSettings struct {
+	Group string `yaml:"group,omitempty"`
+	AKA   string `yaml:"aka,omitempty"`
+}
+
+// FileAreaConfig is a file echo.
+type FileAreaConfig struct {
+	Tag         string `yaml:"tag"`
+	Description string `yaml:"description,omitempty"`
+	// Path is the directory of the area's files (default: file_base/tag
+	// in lower case).
+	Path             string   `yaml:"path,omitempty"`
+	Passthrough      bool     `yaml:"passthrough,omitempty"`
+	Links            []string `yaml:"links,omitempty"`
+	FileAreaSettings `yaml:",inline"`
 }
 
 type RouteConfig struct {
@@ -189,6 +220,7 @@ func (c *Config) Toss() (toss.Config, error) {
 		NetmailArea: c.Areas.Netmail, BadArea: c.Areas.Bad, DupeArea: c.Areas.Dupe,
 		BundleSize: int64(c.Packing.BundleSizeKB) << 10, PacketSize: int64(c.Packing.PacketSizeKB) << 10,
 		SystemName: c.System.Name, Sysop: c.System.Sysop,
+		FileBase: c.Paths.FileBase, PassFileDir: c.Paths.PassFileDir,
 	}
 	if len(c.System.Addresses) == 0 {
 		fail("system.addresses: at least one address is needed")
@@ -224,6 +256,9 @@ func (c *Config) Toss() (toss.Config, error) {
 			AutoCreate:       s.AutoCreate != nil && *s.AutoCreate,
 			EchoFlavor:       flavor(what+".echo_flavor", s.EchoFlavor),
 			NetFlavor:        flavor(what+".netmail_flavor", s.NetmailFlavor),
+			TicPassword:      l.TicPassword,
+			FileFlavor:       flavor(what+".file_flavor", s.FileFlavor),
+			FileAutoCreate:   s.FileAutoCreate != nil && *s.FileAutoCreate,
 		}
 		if len(l.Password) > 8 {
 			fail("%s: packet passwords have at most 8 characters", what)
@@ -233,6 +268,9 @@ func (c *Config) Toss() (toss.Config, error) {
 		}
 		if s.AutoCreateArea != nil {
 			tl.AutoCreateArea = c.area(what+".autocreate_area", AreaConfig{AreaSettings: *s.AutoCreateArea}, fail)
+		}
+		if s.FileAutoCreateArea != nil {
+			tl.FileAutoCreateArea = c.fileArea(what+".file_autocreate_area", FileAreaConfig{FileAreaSettings: *s.FileAutoCreateArea}, fail)
 		}
 		if seen[tl.Addr.String()] {
 			fail("%s: the address is used by another link", what)
@@ -272,6 +310,38 @@ func (c *Config) Toss() (toss.Config, error) {
 	}
 	if tc.CarbonArea != "" && !tags[strings.ToUpper(tc.CarbonArea)] {
 		fail("carbon_copy.area %s is not an area", tc.CarbonArea)
+	}
+
+	fileTags := map[string]bool{}
+	for i, a := range c.FileAreas {
+		what := fmt.Sprintf("file_areas[%d] (%s)", i, a.Tag)
+		if a.Tag == "" {
+			fail("%s: no tag", what)
+		}
+		if strings.ContainsAny(a.Tag, `/\`) || a.Tag == "." || a.Tag == ".." {
+			fail("%s: a tag cannot contain / or \\", what)
+		}
+		if fileTags[strings.ToUpper(a.Tag)] {
+			fail("%s: the tag is used twice", what)
+		}
+		fileTags[strings.ToUpper(a.Tag)] = true
+		switch {
+		case a.Passthrough && a.Path != "":
+			fail("%s: a passthrough area keeps no files, so it has no path", what)
+		case a.Passthrough && c.Paths.FileBase == "" && c.Paths.PassFileDir == "":
+			fail("%s: passthrough areas need paths.pass_file_dir or paths.file_base", what)
+		case !a.Passthrough && a.Path == "" && c.Paths.FileBase == "":
+			fail("%s: no path, and paths.file_base is not set", what)
+		}
+		ta := c.fileArea(what, a, fail)
+		for _, l := range a.Links {
+			la := parse(what+".links", l)
+			if !seen[la.String()] {
+				fail("%s: %s is not a link", what, l)
+			}
+			ta.Links = append(ta.Links, la)
+		}
+		tc.FileAreas = append(tc.FileAreas, ta)
 	}
 
 	for i, r := range c.Routes {
@@ -332,6 +402,18 @@ func (c *Config) area(what string, a AreaConfig, fail func(string, ...any)) toss
 	return ta
 }
 
+func (c *Config) fileArea(what string, a FileAreaConfig, fail func(string, ...any)) toss.FileArea {
+	ta := toss.FileArea{Tag: a.Tag, Description: a.Description, Group: a.Group, Path: a.Path, Passthrough: a.Passthrough}
+	if a.AKA != "" {
+		aka, err := ftn.ParseAddr(a.AKA)
+		if err != nil {
+			fail("%s.aka: %v", what, err)
+		}
+		ta.AKA = aka
+	}
+	return ta
+}
+
 func mergeLink(s, d LinkSettings) LinkSettings {
 	if s.OurAKA == "" {
 		s.OurAKA = d.OurAKA
@@ -353,6 +435,15 @@ func mergeLink(s, d LinkSettings) LinkSettings {
 	}
 	if s.Groups == nil {
 		s.Groups = d.Groups
+	}
+	if s.FileFlavor == "" {
+		s.FileFlavor = d.FileFlavor
+	}
+	if s.FileAutoCreate == nil {
+		s.FileAutoCreate = d.FileAutoCreate
+	}
+	if s.FileAutoCreateArea == nil {
+		s.FileAutoCreateArea = d.FileAutoCreateArea
 	}
 	return s
 }

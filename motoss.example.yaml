@@ -19,12 +19,15 @@
 # the first run in that order in the same run:
 #
 #     toss   toss the inbound: store, forward and route mail, answer areafix
+#     tic    process file echoes: check incoming TICs, store the files and
+#            send them on to links (see file_areas)
 #     scan   export messages written locally (editors, areafix replies)
 #     pack   move packets waiting in temp_outbound into the outbound
 #     purge  remove old messages by purge_days and max_messages
 #
 # Every run ends with a pack. Areafix replies are written by toss and sent
-# by scan, so after a mailer session run "toss scan"; after writing mail in
+# by scan, so after a mailer session run "toss scan" ("toss tic scan" with
+# file echoes); after writing mail in
 # an editor, "scan"; once a day or so, "purge". Only one run works at a
 # time: another waits for it (up to --wait, 10 minutes by default).
 #
@@ -88,6 +91,14 @@ paths:
   #    "links": {"2:5083/444": {"packets_in": 1, "messages_in": 6, ...}}}
   # The file only grows: remove or rotate it as you like.
   stats_file: /home/ftn/.data/logs/motoss-stats.jsonl
+  # Needed for file echoes (see file_areas): each file area keeps its files
+  # in a directory here named after its tag in lower case
+  # (hpt: FileAreaBaseDir).
+  file_base: /home/ftn/.data/files
+  # Optional. Files of passthrough file areas wait here, one directory per
+  # link, until the mailer has sent them (hpt: PassFileAreaDir).
+  # Default: file_base/passthrough.
+  pass_file_dir: /home/ftn/.data/files/passthrough
 
 # -----------------------------------------------------------------------------
 # Special areas
@@ -152,6 +163,17 @@ link_defaults:
   # groups.
   groups:
     - FIDO
+  # How files of file echoes are queued for links (same values as
+  # echo_flavor). Default: normal.
+  file_flavor: normal
+  # Create a file area when a file for an unknown one arrives from the
+  # link, and subscribe the link to it, as autocreate does for echomail.
+  # Default: false.
+  file_autocreate: false
+  # The settings of file areas created that way: group and aka (see
+  # file_areas).
+  file_autocreate_area:
+    group: FIDO
 
 # -----------------------------------------------------------------------------
 # Defaults for areas (optional)
@@ -205,7 +227,11 @@ links:
     # Optional. The subject areafix requests from this link must carry.
     # Default: the password above.
     areafix_password: afixpw
+    # Optional. The password of TIC files to and from this link (file
+    # echoes). Default: the password above.
+    tic_password: ticpw
     autocreate: true
+    file_autocreate: true
     autocreate_area:
       group: FIDO
       charset: CP866
@@ -229,6 +255,7 @@ links:
     password: point1
     echo_flavor: hold
     netmail_flavor: hold
+    file_flavor: hold
     allow_empty_pkt_password: false
     groups:
       - FIDO
@@ -284,6 +311,51 @@ areas:
     type: local
     group: LOCAL
     dupe_check: "off"
+
+# -----------------------------------------------------------------------------
+# File echoes (optional)
+# -----------------------------------------------------------------------------
+# Files that travel with a TIC file (hpt's companion htick does this). The
+# tic step checks each TIC in the inbounds: it must come from a link
+# subscribed to the area (its From address), carry the link's tic_password,
+# and match its file's size and CRC; otherwise it is set aside as .bad or
+# .sec and its file is left in the inbound. A TIC that arrives before its
+# file waits for it up to two days. A file that has passed through here
+# before (this system in its Path) is dropped.
+#
+# An accepted file is stored in its area's directory, with its description
+# in that directory's files.bbs, replacing the files its TIC names in
+# "Replaces" (nodediff.z*). It is sent on, with a new TIC, to the area's
+# other links that are not in the TIC's Seenby; the mailer sends both.
+file_areas:
+  - tag: NODEDIFF
+    # Optional. Shown in lists.
+    description: Nodelist differences
+    # Optional. A free-form group name, as for areas.
+    group: FIDO
+    # Optional. The address used in the area's TICs (From, Path, Seenby).
+    # Default: From is the address used towards each link (our_aka), Path
+    # and Seenby get the main address.
+    aka: 2:5083/85
+    links:
+      - 2:5083/444
+      - 2:5083/85.1
+
+  # Optional. The directory of the area's files. Default:
+  # file_base/<tag in lower case>.
+  - tag: 5083.FILES
+    path: /home/ftn/.data/files/local
+    links:
+      - 2:5083/444
+      - 2:5083/1
+
+  # A passthrough file area: files are sent on to the links, then removed
+  # (hpt: "passthrough" instead of a path).
+  - tag: FIDO.SOFT
+    passthrough: true
+    links:
+      - 2:5083/444
+      - 2:5083/85.1
 
 # -----------------------------------------------------------------------------
 # Netmail routing (optional)

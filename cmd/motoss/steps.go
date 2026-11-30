@@ -44,6 +44,15 @@ var steps = []step{
 		},
 	},
 	{
+		name:  "tic",
+		usage: "process file echoes: check incoming TICs, store the files and send them on to links",
+		run:   func(t *toss.Tosser, st *toss.Stats) error { return t.TossTics(st) },
+		report: func(l *log.Logger, st *toss.Stats, took time.Duration) {
+			l.Printf("tic: %d files received (%d bytes), %d dupes; %d copies sent to links (%s)",
+				st.Tics, st.FileBytes, st.FileDupes, st.FilesForwarded, took)
+		},
+	},
+	{
 		name:  "scan",
 		usage: "export messages written locally (by editors and areafix) to links",
 		run:   func(t *toss.Tosser, st *toss.Stats) error { return t.Export(st) },

@@ -37,6 +37,14 @@ type Stats struct {
 	Exported    int `json:"exported,omitempty"`  // local messages exported
 	Purged      int `json:"purged,omitempty"`    // old messages removed
 	Areafix     int `json:"areafix,omitempty"`   // areafix requests processed
+	// File echoes: files received (dupes not counted), their size,
+	// duplicates dropped and copies sent to links.
+	Tics           int   `json:"tics,omitempty"`
+	FileBytes      int64 `json:"file_bytes,omitempty"`
+	FileDupes      int   `json:"file_dupes,omitempty"`
+	FilesForwarded int   `json:"files_forwarded,omitempty"`
+	// FileAreas counts per file area, by tag as configured.
+	FileAreas map[string]*FileAreaStats `json:"file_areas,omitempty"`
 	// Areas counts per echo area, by tag as configured.
 	Areas map[string]*AreaStats `json:"areas,omitempty"`
 	// Links counts per system the mail came from or went to, by address.
@@ -67,6 +75,8 @@ type LinkStats struct {
 	MessagesIn  int   `json:"messages_in,omitempty"`
 	MessagesOut int   `json:"messages_out,omitempty"` // echomail copies and netmail sent to it
 	PacketsOut  int   `json:"packets_out,omitempty"`  // packets packed into its outbound
+	FilesIn     int   `json:"files_in,omitempty"`     // files received through file echoes
+	FilesOut    int   `json:"files_out,omitempty"`    // files sent to it
 }
 
 func (st *Stats) area(tag string) *AreaStats {
@@ -98,7 +108,8 @@ func (st *Stats) link(addr ftn.Addr) *LinkStats {
 func (st *Stats) Empty() bool {
 	return st.Packets == 0 && st.Bundles == 0 && st.Echomail == 0 && st.Netmail == 0 && st.Bad == 0 &&
 		st.Forwarded == 0 && st.Routed == 0 && st.Exported == 0 && st.Purged == 0 && st.Areafix == 0 &&
-		len(st.Areas) == 0 && len(st.Links) == 0
+		st.Tics == 0 && st.FileDupes == 0 && st.FilesForwarded == 0 &&
+		len(st.Areas) == 0 && len(st.Links) == 0 && len(st.FileAreas) == 0
 }
 
 // Tosser processes mail between the inbound, the message base and the
@@ -191,7 +202,8 @@ func (t *Tosser) baseArea(a *Area) msgbase.Area {
 }
 
 // Run does a full pass: expire old duplicate records, purge old messages,
-// toss the inbound, export local messages, and pack the outbound.
+// toss the inbound, process file echoes, export local messages, and pack
+// the outbound.
 func (t *Tosser) Run() (*Stats, error) {
 	st := &Stats{}
 	if err := t.ExpireDupes(); err != nil {
@@ -201,6 +213,9 @@ func (t *Tosser) Run() (*Stats, error) {
 		return st, err
 	}
 	if err := t.TossInbound(st); err != nil {
+		return st, err
+	}
+	if err := t.TossTics(st); err != nil {
 		return st, err
 	}
 	if err := t.Export(st); err != nil {

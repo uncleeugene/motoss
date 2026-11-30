@@ -81,6 +81,8 @@ type importer struct {
 	cur      *linkState
 	links    []*linkState
 	areas    []config.AreaConfig
+	files    []config.FileAreaConfig
+	fileBase string
 	inBlock  bool
 	msgbase  string
 	logdir   string
@@ -244,6 +246,12 @@ func (im *importer) line(t []string) error {
 		im.cfg.Paths.TempInbound = arg
 	case "msgbasedir":
 		im.msgbase = arg
+	case "fileareabasedir":
+		im.fileBase = arg
+	case "passfileareadir":
+		im.cfg.Paths.PassFileDir = arg
+	case "filearea":
+		return im.fileArea(t)
 	case "logfiledir":
 		im.logdir = arg
 	case "include":
@@ -310,6 +318,10 @@ func (im *importer) line(t []string) error {
 		if im.defaults != nil {
 			ls.settings = *im.defaults
 			ls.settings.AutoCreateArea = cloneArea(im.defaults.AutoCreateArea)
+			if fa := im.defaults.FileAutoCreateArea; fa != nil {
+				c := *fa
+				ls.settings.FileAutoCreateArea = &c
+			}
 			ls.settings.Groups = append([]string(nil), im.defaults.Groups...)
 		}
 		im.cur = ls
@@ -363,6 +375,17 @@ func (im *importer) linkLine(kw string, t []string) (bool, error) {
 		if !im.inBlock {
 			im.cur.cfg.AreafixPassword = arg
 		}
+	case "ticpwd":
+		if !im.inBlock {
+			im.cur.cfg.TicPassword = arg
+		}
+	case "fileechoflavour", "fileechoflavor":
+		s.FileFlavor = strings.ToLower(arg)
+	case "filefixautocreate":
+		s.FileAutoCreate = ptr(onOff(arg))
+	case "filefixautocreatedefaults":
+		a := im.areaOptions("filefixautocreatedefaults", tokens(rest(t)), nil)
+		s.FileAutoCreateArea = &config.FileAreaSettings{Group: a.Group, AKA: a.AKA}
 	case "allowemptypktpwd":
 		s.AllowEmptyPktPassword = ptr(onOff(arg))
 	case "echomailflavour", "echomailflavor":
@@ -384,7 +407,7 @@ func (im *importer) linkLine(kw string, t []string) (bool, error) {
 		if !strings.EqualFold(arg, "zip") {
 			im.note("a link uses packer %q; motoss packs ZIP bundles only", arg)
 		}
-	case "filefixpwd", "filefixautocreate", "filefixautocreatefile", "areafixautocreatefile", "forwardrequests",
+	case "filefixpwd", "filefixautocreatefile", "areafixautocreatefile", "forwardrequests",
 		"forwardpkts", "forwardareapriority", "export", "import", "mandatory", "level", "denyfwdfile":
 		im.ignored[kw]++
 	default:
@@ -502,6 +525,27 @@ func (im *importer) areaOptions(where string, t []string, links *[]string) confi
 	return a
 }
 
+// fileArea converts htick's "FileArea <tag> <path|passthrough> [options]
+// [links]".
+func (im *importer) fileArea(t []string) error {
+	if len(t) < 3 {
+		return fmt.Errorf("%s needs a tag and a path", t[0])
+	}
+	a := im.areaOptions(t[1], t[3:], &[]string{})
+	fa := config.FileAreaConfig{Tag: t[1], Description: a.Description, Links: a.Links,
+		FileAreaSettings: config.FileAreaSettings{Group: a.Group, AKA: a.AKA}}
+	if strings.EqualFold(t[2], "passthrough") {
+		fa.Passthrough = true
+	} else {
+		fa.Path = t[2]
+	}
+	if a.PurgeDays > 0 {
+		im.note("file area %s: -p (purge) is not supported yet; its files are kept", t[1])
+	}
+	im.files = append(im.files, fa)
+	return nil
+}
+
 func (im *importer) route(t []string) error {
 	if len(t) < 4 {
 		return fmt.Errorf("route needs a flavor, a target and at least one pattern")
@@ -530,6 +574,17 @@ func (im *importer) finish() {
 		c.Paths.LogFile = filepath.Join(im.logdir, "motoss.log")
 		c.Paths.StatsFile = filepath.Join(im.logdir, "motoss-stats.jsonl")
 	}
+	c.Paths.FileBase = im.fileBase
+	for _, fa := range im.files {
+		// A path that is the default for the tag is left out.
+		if im.fileBase != "" && fa.Path != "" && filepath.Clean(fa.Path) == filepath.Join(im.fileBase, strings.ToLower(fa.Tag)) {
+			fa.Path = ""
+		}
+		if sameAddr(fa.AKA, main0(c)) {
+			fa.AKA = ""
+		}
+		c.FileAreas = append(c.FileAreas, fa)
+	}
 	if c.Paths.TempOutbound == "" && c.Paths.Outbound != "" {
 		c.Paths.TempOutbound = filepath.Join(filepath.Dir(c.Paths.Outbound), "temp")
 	}
@@ -547,7 +602,14 @@ func (im *importer) finish() {
 	for _, l := range im.links {
 		lc := l.cfg
 		if l.pktpwd != "" {
+			// htick checks TICs against the link's password, not pktpwd.
+			if lc.TicPassword == "" && lc.Password != l.pktpwd {
+				lc.TicPassword = lc.Password
+			}
 			lc.Password = l.pktpwd
+		}
+		if lc.TicPassword == lc.Password {
+			lc.TicPassword = "" // the default
 		}
 		if lc.Address == "" {
 			im.note("link %q has no aka; skipped", lc.Name)
@@ -614,9 +676,16 @@ func (im *importer) finish() {
 	}
 	sort.Strings(ign)
 	if len(ign) > 0 {
-		im.note("not converted (robots, file echoes and other features motoss does not have yet): %s", strings.Join(ign, ", "))
+		im.note("not converted (filefix, announcements and other features motoss does not have yet): %s", strings.Join(ign, ", "))
 	}
 	im.res.Config = c
+}
+
+func main0(c *config.Config) string {
+	if len(c.System.Addresses) > 0 {
+		return c.System.Addresses[0]
+	}
+	return ""
 }
 
 func sameAddr(a, b string) bool {
@@ -657,6 +726,15 @@ func diffLink(s, d config.LinkSettings) config.LinkSettings {
 	}
 	if strings.Join(s.Groups, ",") == strings.Join(d.Groups, ",") {
 		s.Groups = nil
+	}
+	if s.FileFlavor == d.FileFlavor {
+		s.FileFlavor = ""
+	}
+	if eqBool(s.FileAutoCreate, d.FileAutoCreate) {
+		s.FileAutoCreate = nil
+	}
+	if s.FileAutoCreateArea != nil && d.FileAutoCreateArea != nil && *s.FileAutoCreateArea == *d.FileAutoCreateArea {
+		s.FileAutoCreateArea = nil
 	}
 	return s
 }

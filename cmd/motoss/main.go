@@ -44,8 +44,8 @@ func newApp() *cli.App {
 						return err
 					}
 					tc, _ := cfg.Toss()
-					fmt.Fprintf(c.App.Writer, "%s is valid: %s, %d links, %d areas, %d routes\n",
-						configPath(c), strings.Join(cfg.System.Addresses, ", "), len(tc.Links), len(tc.Areas), len(tc.Routes))
+					fmt.Fprintf(c.App.Writer, "%s is valid: %s, %d links, %d areas, %d file areas, %d routes\n",
+						configPath(c), strings.Join(cfg.System.Addresses, ", "), len(tc.Links), len(tc.Areas), len(tc.FileAreas), len(tc.Routes))
 					return nil
 				},
 			},

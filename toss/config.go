@@ -5,8 +5,10 @@ package toss
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/uncleeugene/motoss/bso"
 	"github.com/uncleeugene/motoss/ftn"
@@ -47,6 +49,17 @@ type Config struct {
 	Links  []Link
 	Areas  []Area
 	Routes []Route
+
+	// FileAreas are the file echoes. FileBase is where their files are
+	// kept by default (a directory per area, its tag in lower case);
+	// PassFileDir holds the files of passthrough file areas until they
+	// are sent.
+	FileAreas   []FileArea
+	FileBase    string
+	PassFileDir string
+	// StaleTic is how long a TIC waits in the inbound for its file before
+	// it is set aside (default 48 hours).
+	StaleTic time.Duration
 
 	// BundleSize is the size at which a new bundle is started (default
 	// 500 KiB). PacketSize limits one outgoing packet (default 256 KiB).
@@ -97,6 +110,48 @@ type Link struct {
 	AutoCreate bool
 	// AutoCreateArea is the template for areas created that way.
 	AutoCreateArea Area
+
+	// TicPassword is the password of TIC files to and from this link
+	// (default: Password; none if both are empty).
+	TicPassword string
+	// FileFlavor is the flavor of files sent to this link.
+	FileFlavor bso.Flavor
+	// FileAutoCreate creates unknown file areas when files for them arrive
+	// from this link, subscribing the link; FileAutoCreateArea is the
+	// template.
+	FileAutoCreate     bool
+	FileAutoCreateArea FileArea
+}
+
+// FileArea is a file echo.
+type FileArea struct {
+	Tag         string
+	Description string
+	Group       string
+	// Path is the directory of the area's files (default: FileBase/tag in
+	// lower case).
+	Path string
+	// Passthrough areas forward files to their links without keeping them.
+	Passthrough bool
+	// AKA is the address used in the area (default: the main address).
+	AKA   ftn.Addr
+	Links []ftn.Addr
+}
+
+func (a *FileArea) subscribed(addr ftn.Addr) bool {
+	for _, l := range a.Links {
+		if l.Is4D(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Link) ticPassword() string {
+	if l.TicPassword != "" {
+		return l.TicPassword
+	}
+	return l.Password
 }
 
 // Area is an echo or local area.
@@ -153,6 +208,23 @@ func (c *Config) area(tag string) *Area {
 		}
 	}
 	return nil
+}
+
+func (c *Config) fileArea(tag string) *FileArea {
+	for i := range c.FileAreas {
+		if strings.EqualFold(c.FileAreas[i].Tag, tag) {
+			return &c.FileAreas[i]
+		}
+	}
+	return nil
+}
+
+// fileAreaDir is where an area's files are kept.
+func (c *Config) fileAreaDir(a *FileArea) string {
+	if a.Path != "" {
+		return a.Path
+	}
+	return filepath.Join(c.FileBase, strings.ToLower(a.Tag))
 }
 
 func (c *Config) isOurs(a ftn.Addr) bool {
@@ -267,7 +339,16 @@ func (c *Config) withDefaults() {
 			c.Areas[i].DupeHistory = 14
 		}
 	}
+	if c.PassFileDir == "" && c.FileBase != "" {
+		c.PassFileDir = filepath.Join(c.FileBase, "passthrough")
+	}
+	if c.StaleTic == 0 {
+		c.StaleTic = 48 * time.Hour
+	}
 	for i := range c.Links {
+		if c.Links[i].FileFlavor == "" {
+			c.Links[i].FileFlavor = bso.Normal
+		}
 		if c.Links[i].EchoFlavor == "" {
 			c.Links[i].EchoFlavor = bso.Normal
 		}
