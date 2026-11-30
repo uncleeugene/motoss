@@ -422,3 +422,87 @@ func TestFilefixPassword(t *testing.T) {
 		t.Error("the filefix password was not accepted")
 	}
 }
+
+// A file replaced before a link fetched it is no longer offered to the
+// link, nor is its TIC: whether its lines were in the flow file already or
+// still queued (the link was busy).
+func TestReplacedFileLeavesFlow(t *testing.T) {
+	e := newFileEnv(t)
+	e.dropFile("NODEDIFF", "nodediff.z48", "diff 48", "2:5083/444", "TICPW")
+	e.run()
+	_, before := e.sentFiles("2:5083/1", bso.Normal)
+	lines, _ := e.sentFiles("2:5083/1", bso.Normal)
+	oldTic := strings.TrimPrefix(lines[1], "^")
+
+	unlock, err := e.ts.ob.Lock(addr("2:5083/85.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.dropFile("NODEDIFF", "nodediff.z49", "diff 49", "2:5083/444", "TICPW", "Replaces nodediff.z*\r\n")
+	e.run()
+	unlock()
+	e.dropFile("NODEDIFF", "nodediff.z50", "diff 50", "2:5083/444", "TICPW", "Replaces nodediff.z*\r\n")
+	e.run()
+
+	for _, a := range []string{"2:5083/1", "2:5083/85.1"} {
+		lines, tics := e.sentFiles(a, bso.Normal)
+		if len(lines) != 2 || filepath.Base(lines[0]) != "nodediff.z50" || len(tics) != 1 || tics[0].File != "nodediff.z50" {
+			t.Errorf("%s: flow %q", a, lines)
+		}
+	}
+	if len(before) != 1 {
+		t.Fatal("setup: the first file was not sent")
+	}
+	if _, err := os.Stat(oldTic); !os.IsNotExist(err) {
+		t.Error("the TIC of the replaced file was not removed")
+	}
+	if left, _ := os.ReadDir(e.cfg.TempOutbound); len(left) != 0 {
+		t.Errorf("left in the temporary outbound: %d", len(left))
+	}
+}
+
+func TestPurgeFiles(t *testing.T) {
+	e := newFileEnv(t)
+	e.cfg.FileAreas[0].PurgeDays = 10
+	e.rebuild()
+	dir := filepath.Join(e.dir, "files", "nodediff")
+	os.MkdirAll(dir, 0o755)
+	old := filepath.Join(dir, "old.zip")
+	os.WriteFile(old, []byte("old"), 0o644)
+	os.Chtimes(old, friday.AddDate(0, 0, -30), friday.AddDate(0, 0, -30))
+	os.WriteFile(filepath.Join(dir, "files.bbs"), []byte("old.zip Old file\r\n"), 0o644)
+
+	// The new file comes with the sender's (old) time; it counts from its
+	// arrival.
+	e.dropFile("NODEDIFF", "new.zip", "new", "2:5083/444", "TICPW")
+	os.Chtimes(filepath.Join(e.cfg.SecureInbound, "new.zip"), friday.AddDate(-1, 0, 0), friday.AddDate(-1, 0, 0))
+	// A full pass purges too (before tossing).
+	if st := e.run(); st.FilesPurged != 1 {
+		t.Errorf("purged %d files, want 1", st.FilesPurged)
+	}
+
+	e.ts.Now = func() time.Time { return friday.AddDate(0, 0, 5) }
+	st := &Stats{}
+	if err := e.ts.Purge(st); err != nil || st.FilesPurged != 0 {
+		t.Fatalf("5 days later: purged %d, %v", st.FilesPurged, err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Error("old.zip was kept")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.zip")); err != nil {
+		t.Error("new.zip was purged although it arrived 5 days ago")
+	}
+	if bbs, _ := os.ReadFile(filepath.Join(dir, "files.bbs")); strings.Contains(string(bbs), "old.zip") || !strings.Contains(string(bbs), "new.zip") {
+		t.Errorf("files.bbs: %q", bbs)
+	}
+
+	e.ts.Now = func() time.Time { return friday.AddDate(0, 0, 11) }
+	st = &Stats{}
+	e.ts.Purge(st)
+	if st.FilesPurged != 1 {
+		t.Errorf("after 11 days: purged %d", st.FilesPurged)
+	}
+	if bbs, _ := os.ReadFile(filepath.Join(dir, "files.bbs")); len(bbs) != 0 {
+		t.Errorf("files.bbs after purging everything: %q", bbs)
+	}
+}

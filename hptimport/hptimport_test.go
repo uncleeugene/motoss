@@ -262,7 +262,10 @@ FileArea FIDO.SOFT passthrough 2:5083/444 2:5083/85.1
 	if c.LinkDefaults.FileAutoCreateArea == nil || c.LinkDefaults.FileAutoCreateArea.Group != "FILES" || up.FileAutoCreateArea != nil {
 		t.Errorf("file autocreate defaults: %+v, on the link %+v", c.LinkDefaults.FileAutoCreateArea, up.FileAutoCreateArea)
 	}
-	if notes := strings.Join(res.Notes, "\n"); !strings.Contains(notes, "MY.FILES: -p (purge)") || strings.Contains(notes, "tic4") {
+	if my.PurgeDays != 30 {
+		t.Errorf("MY.FILES purge days %d, want 30 (-p 30)", my.PurgeDays)
+	}
+	if notes := strings.Join(res.Notes, "\n"); strings.Contains(notes, "tic4") {
 		t.Errorf("notes:\n%s", notes)
 	}
 }

@@ -141,6 +141,9 @@ type FileArea struct {
 	// AKA is the address used in the area (default: the main address).
 	AKA   ftn.Addr
 	Links []ftn.Addr
+	// PurgeDays removes stored files this many days after they arrived;
+	// 0 keeps them.
+	PurgeDays int
 }
 
 func (a *FileArea) subscribed(addr ftn.Addr) bool {

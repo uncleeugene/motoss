@@ -31,13 +31,14 @@ type Stats struct {
 	// Passthrough counts echomail forwarded without being stored.
 	Passthrough int `json:"passthrough,omitempty"`
 	Dupes       int `json:"dupes,omitempty"`
-	Bad         int `json:"bad,omitempty"`       // messages put in the bad area (or dropped without one)
-	Forwarded   int `json:"forwarded,omitempty"` // echomail copies sent to links
-	Routed      int `json:"routed,omitempty"`    // netmail sent on to other systems
-	Exported    int `json:"exported,omitempty"`  // local messages exported
-	Purged      int `json:"purged,omitempty"`    // old messages removed
-	Areafix     int `json:"areafix,omitempty"`   // areafix requests processed
-	Filefix     int `json:"filefix,omitempty"`   // filefix requests processed
+	Bad         int `json:"bad,omitempty"`          // messages put in the bad area (or dropped without one)
+	Forwarded   int `json:"forwarded,omitempty"`    // echomail copies sent to links
+	Routed      int `json:"routed,omitempty"`       // netmail sent on to other systems
+	Exported    int `json:"exported,omitempty"`     // local messages exported
+	Purged      int `json:"purged,omitempty"`       // old messages removed
+	FilesPurged int `json:"files_purged,omitempty"` // old files removed from file areas
+	Areafix     int `json:"areafix,omitempty"`      // areafix requests processed
+	Filefix     int `json:"filefix,omitempty"`      // filefix requests processed
 	// File echoes: files received (dupes not counted), their size,
 	// duplicates dropped and copies sent to links.
 	Tics           int   `json:"tics,omitempty"`
@@ -110,7 +111,7 @@ func (st *Stats) link(addr ftn.Addr) *LinkStats {
 func (st *Stats) Empty() bool {
 	return st.Packets == 0 && st.Bundles == 0 && st.Echomail == 0 && st.Netmail == 0 && st.Bad == 0 &&
 		st.Forwarded == 0 && st.Routed == 0 && st.Exported == 0 && st.Purged == 0 && st.Areafix == 0 && st.Filefix == 0 &&
-		st.Tics == 0 && st.FileDupes == 0 && st.FilesForwarded == 0 && st.Hatched == 0 &&
+		st.FilesPurged == 0 && st.Tics == 0 && st.FileDupes == 0 && st.FilesForwarded == 0 && st.Hatched == 0 &&
 		len(st.Areas) == 0 && len(st.Links) == 0 && len(st.FileAreas) == 0
 }
 
@@ -226,8 +227,12 @@ func (t *Tosser) Run() (*Stats, error) {
 	return st, t.Pack(st)
 }
 
-// Purge removes old messages from the areas that have limits.
+// Purge removes old messages from the areas that have limits, and old
+// files from the file areas.
 func (t *Tosser) Purge(st *Stats) error {
+	if err := t.PurgeFiles(st); err != nil {
+		return err
+	}
 	for _, a := range t.cfg.Areas {
 		if a.Passthrough || (a.PurgeDays == 0 && a.MaxMessages == 0) {
 			continue

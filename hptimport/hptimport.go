@@ -398,7 +398,7 @@ func (im *importer) linkLine(kw string, t []string) (bool, error) {
 		s.FileAutoCreate = ptr(onOff(arg))
 	case "filefixautocreatedefaults":
 		a := im.areaOptions("filefixautocreatedefaults", tokens(rest(t)), nil)
-		s.FileAutoCreateArea = &config.FileAreaSettings{Group: a.Group, AKA: a.AKA}
+		s.FileAutoCreateArea = &config.FileAreaSettings{Group: a.Group, AKA: a.AKA, PurgeDays: a.PurgeDays}
 	case "allowemptypktpwd":
 		s.AllowEmptyPktPassword = ptr(onOff(arg))
 	case "echomailflavour", "echomailflavor":
@@ -552,9 +552,7 @@ func (im *importer) fileArea(t []string) error {
 	} else {
 		fa.Path = t[2]
 	}
-	if a.PurgeDays > 0 {
-		im.note("file area %s: -p (purge) is not supported yet; its files are kept", t[1])
-	}
+	fa.PurgeDays = a.PurgeDays
 	im.files = append(im.files, fa)
 	return nil
 }

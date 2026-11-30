@@ -204,7 +204,7 @@ func (c *Config) EditsFor(changes []toss.Change) []Edit {
 		}
 		if a := ch.NewFileArea; a != nil {
 			fc := FileAreaConfig{Tag: a.Tag, Description: a.Description, Path: a.Path, Passthrough: a.Passthrough,
-				FileAreaSettings: FileAreaSettings{Group: a.Group}}
+				FileAreaSettings: FileAreaSettings{Group: a.Group, PurgeDays: a.PurgeDays}}
 			if a.AKA.Zone != 0 {
 				fc.AKA = a.AKA.String()
 			}

@@ -142,8 +142,9 @@ type AreaConfig struct {
 
 // FileAreaSettings are the settings a file area can have.
 type FileAreaSettings struct {
-	Group string `yaml:"group,omitempty"`
-	AKA   string `yaml:"aka,omitempty"`
+	Group     string `yaml:"group,omitempty"`
+	AKA       string `yaml:"aka,omitempty"`
+	PurgeDays int    `yaml:"purge_days,omitempty"`
 }
 
 // FileAreaConfig is a file echo.
@@ -413,7 +414,10 @@ func (c *Config) area(what string, a AreaConfig, fail func(string, ...any)) toss
 }
 
 func (c *Config) fileArea(what string, a FileAreaConfig, fail func(string, ...any)) toss.FileArea {
-	ta := toss.FileArea{Tag: a.Tag, Description: a.Description, Group: a.Group, Path: a.Path, Passthrough: a.Passthrough}
+	ta := toss.FileArea{Tag: a.Tag, Description: a.Description, Group: a.Group, Path: a.Path, Passthrough: a.Passthrough, PurgeDays: a.PurgeDays}
+	if a.PurgeDays < 0 {
+		fail("%s.purge_days cannot be negative", what)
+	}
 	if a.AKA != "" {
 		aka, err := ftn.ParseAddr(a.AKA)
 		if err != nil {

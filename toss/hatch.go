@@ -82,11 +82,16 @@ func (t *Tosser) Hatch(h Hatch, st *Stats) error {
 			return err
 		}
 		stored = filepath.Join(dir, name)
-		// The file may be in the area already (put there by hand).
+		// The file may be in the area already (put there by hand). It is
+		// copied rather than linked: its time is set to now, for purging,
+		// and the original should keep its own.
 		if si, err := os.Stat(stored); err != nil || !os.SameFile(info, si) {
-			if err := linkOrCopy(h.File, stored); err != nil {
+			if err := copyFile(h.File, stored); err != nil {
 				return err
 			}
+		}
+		if err := os.Chtimes(stored, t.Now(), t.Now()); err != nil {
+			return err
 		}
 		if err := setDescription(dir, name, nonNil(tk.Description())); err != nil {
 			return err

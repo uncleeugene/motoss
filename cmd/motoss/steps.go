@@ -69,10 +69,10 @@ var steps = []step{
 	},
 	{
 		name:  "purge",
-		usage: "remove old messages by the areas' purge_days and max_messages",
+		usage: "remove old messages by the areas' purge_days and max_messages, and old files of file areas",
 		run:   func(t *toss.Tosser, st *toss.Stats) error { return t.Purge(st) },
 		report: func(l *log.Logger, st *toss.Stats, took time.Duration) {
-			l.Printf("purge: removed %d messages (%s)", st.Purged, took)
+			l.Printf("purge: removed %d messages, %d files (%s)", st.Purged, st.FilesPurged, took)
 		},
 	},
 }

@@ -232,3 +232,38 @@ func FlowEntries(path string) ([]string, error) {
 	}
 	return out, sc.Err()
 }
+
+// RewriteFlow replaces the lines of a system's flow file with what edit
+// returns for them; a flow file left without lines is removed. The caller
+// should hold the system's busy flag.
+func (o Outbound) RewriteFlow(a ftn.Addr, f Flavor, edit func(lines []string) []string) error {
+	path := o.FlowPath(a, f)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var lines []string
+	for _, l := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
+		if l != "" {
+			lines = append(lines, l)
+		}
+	}
+	out := edit(lines)
+	if strings.Join(out, "\n") == strings.Join(lines, "\n") {
+		return nil
+	}
+	if len(out) == 0 {
+		return os.Remove(path)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strings.Join(out, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Flavors lists every flavor.
+var Flavors = []Flavor{Normal, Hold, Crash, Direct}

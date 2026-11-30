@@ -185,6 +185,10 @@ func (t *Tosser) Pack(st *Stats) error {
 		if err != nil {
 			return err
 		}
+		if err := t.pruneFlows(a); err != nil {
+			unlock()
+			return err
+		}
 		sort.Slice(items, func(i, j int) bool { return items[i].path < items[j].path })
 		var echo []string
 		for _, it := range items {

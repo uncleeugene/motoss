@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/uncleeugene/motoss/bso"
 	"github.com/uncleeugene/motoss/ftn"
 	"github.com/uncleeugene/motoss/tic"
 )
@@ -175,6 +176,11 @@ func (t *Tosser) tossTic(path string, secure bool, st *Stats) error {
 		}
 		stored = filepath.Join(dir, tk.File)
 		if err := linkOrCopy(file, stored); err != nil {
+			return err
+		}
+		// Files keep the time the sender gave them (binkd sets it); purging
+		// goes by the time they arrived here.
+		if err := os.Chtimes(stored, t.Now(), t.Now()); err != nil {
 			return err
 		}
 		if err := setDescription(dir, tk.File, tk.Description()); err != nil {
@@ -401,20 +407,72 @@ func (t *Tosser) queueFlow(l *Link, lines []string) error {
 	return os.Rename(tmp, path)
 }
 
-// packFlow adds the lines of a queued flow job to the link's flow file.
+// packFlow adds the lines of a queued flow job to the link's flow file,
+// unless its file has gone meanwhile (replaced by a newer one).
 func (t *Tosser) packFlow(a ftn.Addr, it packItem) error {
 	data, err := os.ReadFile(it.path)
 	if err != nil {
 		return err
 	}
+	var lines []string
 	for _, line := range strings.Split(string(data), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
-			if err := t.ob.AddToFlow(a, it.flavor, line); err != nil {
-				return err
-			}
+			lines = append(lines, line)
+		}
+	}
+	for _, line := range t.dropGone(a, lines) {
+		if err := t.ob.AddToFlow(a, it.flavor, line); err != nil {
+			return err
 		}
 	}
 	return os.Remove(it.path)
+}
+
+// pruneFlows removes from a link's flow files the files that no longer
+// exist, with the TIC sent after each: a file replaced or purged before
+// the link fetched it. Otherwise the link would get the TIC alone and
+// wait for a file that never comes. The caller holds the busy flag.
+func (t *Tosser) pruneFlows(a ftn.Addr) error {
+	for _, f := range bso.Flavors {
+		if err := t.ob.RewriteFlow(a, f, func(lines []string) []string { return t.dropGone(a, lines) }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dropGone returns flow file lines without those for missing files, and
+// without the TIC line ("^....tic") right after such a line; that TIC is
+// deleted. Lines the mailer marked as sent ("~") are kept.
+func (t *Tosser) dropGone(a ftn.Addr, lines []string) []string {
+	var out []string
+	dropTic := false
+	for _, l := range lines {
+		raw := strings.TrimSpace(l)
+		if raw == "" || raw[0] == '~' {
+			out = append(out, l)
+			dropTic = false
+			continue
+		}
+		p := raw
+		if strings.ContainsRune("^#-@", rune(p[0])) {
+			p = p[1:]
+		}
+		isTic := strings.EqualFold(filepath.Ext(p), ".tic")
+		if dropTic && isTic && raw[0] == '^' {
+			os.Remove(p)
+			dropTic = false
+			continue
+		}
+		dropTic = false
+		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+			t.Log.Printf("%s: %s is gone; no longer sent", a, filepath.Base(p))
+			dropTic = !isTic
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 func (t *Tosser) autoCreateFileArea(tk *tic.Tic, link *Link, st *Stats) (*FileArea, error) {
@@ -610,6 +668,11 @@ func linkOrCopy(src, dst string) error {
 	if os.Link(src, dst) == nil {
 		return nil
 	}
+	return copyFile(src, dst)
+}
+
+// copyFile copies src to dst, replacing it.
+func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -634,6 +697,41 @@ func linkOrCopy(src, dst string) error {
 		os.Remove(tmp)
 	}
 	return err
+}
+
+// PurgeFiles removes the files of stored file areas older than their
+// PurgeDays, with their files.bbs entries.
+func (t *Tosser) PurgeFiles(st *Stats) error {
+	for i := range t.cfg.FileAreas {
+		a := &t.cfg.FileAreas[i]
+		if a.Passthrough || a.PurgeDays <= 0 {
+			continue
+		}
+		dir := t.cfg.fileAreaDir(a)
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		before := t.Now().AddDate(0, 0, -a.PurgeDays)
+		for _, e := range entries {
+			info, err := e.Info()
+			if err != nil || !info.Mode().IsRegular() || strings.EqualFold(e.Name(), filesBBS) || !info.ModTime().Before(before) {
+				continue
+			}
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
+			if err := setDescription(dir, e.Name(), nil); err != nil {
+				return err
+			}
+			st.FilesPurged++
+			t.Log.Printf("purge: %s removed from %s", e.Name(), a.Tag)
+		}
+	}
+	return nil
 }
 
 func key4D(a ftn.Addr) string {
