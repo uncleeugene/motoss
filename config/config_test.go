@@ -177,3 +177,23 @@ func TestFileAreaErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestFileAnnounce(t *testing.T) {
+	c, err := Parse([]byte(sampleWith(fileEchoes + "file_announce:\n  area: ru.home\n  exclude: [FIDO.*]\n  show_from: true\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc, _ := c.Toss()
+	fa := tc.FileAnnounce
+	if fa == nil || fa.Area != "ru.home" || fa.Spool != "/ftn/file-announce.jsonl" || !fa.ShowFrom || fa.Exclude[0] != "FIDO.*" {
+		t.Errorf("file announce: %+v", fa)
+	}
+	for name, c := range map[string]struct{ yaml, want string }{
+		"no area":      {"file_announce:\n  subject: x\n", "file_announce.area is not set"},
+		"unknown area": {"file_announce:\n  area: NO.SUCH\n", "is not an area"},
+	} {
+		if _, err := Parse([]byte(sampleWith(c.yaml))); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}

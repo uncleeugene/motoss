@@ -191,6 +191,9 @@ func (t *Tosser) tossTic(path string, secure bool, st *Stats) error {
 		return err
 	}
 
+	if err := t.recordAnnounce(area, tk.File, info.Size(), tk.Description(), from.String(), tk.Origin); err != nil {
+		return err
+	}
 	t.Log.Printf("tic: %s (%d bytes) in %s from %s", tk.File, info.Size(), area.Tag, from)
 	st.Tics++
 	st.FileBytes += info.Size()

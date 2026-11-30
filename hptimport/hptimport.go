@@ -92,6 +92,8 @@ type importer struct {
 	afixSet  bool
 	ffix     config.Areafix
 	ffixSet  bool
+	ann      *config.FileAnnounce
+	annMore  bool // a second announcement group, not converted
 }
 
 type linkState struct {
@@ -254,6 +256,16 @@ func (im *importer) line(t []string) error {
 		im.cfg.Paths.PassFileDir = arg
 	case "filearea":
 		return im.fileArea(t)
+	case "annareatag":
+		if im.ann != nil {
+			im.annMore = true
+			return nil
+		}
+		im.ann = &config.FileAnnounce{Area: arg}
+	case "anninclude", "annexclude", "annsubj", "annfrom", "annto", "annorigin", "annfilerfrom", "annfileorigin", "annaddrfrom", "annaddrto":
+		return im.announce(kw, t)
+	case "announcespool":
+		// motoss keeps its own spool (file_announce.spool).
 	case "logfiledir":
 		im.logdir = arg
 	case "include":
@@ -538,6 +550,42 @@ func (im *importer) areaOptions(where string, t []string, links *[]string) confi
 	return a
 }
 
+// announce converts a setting of htick's announcement group (the one
+// AnnAreaTag started; settings before it start one without an area).
+func (im *importer) announce(kw string, t []string) error {
+	if im.annMore {
+		return nil
+	}
+	if im.ann == nil {
+		im.ann = &config.FileAnnounce{}
+	}
+	a, arg := im.ann, ""
+	if len(t) > 1 {
+		arg = t[1]
+	}
+	switch kw {
+	case "anninclude":
+		a.Include = append(a.Include, t[1:]...)
+	case "annexclude":
+		a.Exclude = append(a.Exclude, t[1:]...)
+	case "annsubj":
+		a.Subject = rest(t)
+	case "annfrom":
+		a.From = rest(t)
+	case "annto":
+		a.To = rest(t)
+	case "annorigin":
+		a.Origin = rest(t)
+	case "annfilerfrom":
+		a.ShowFrom = onOff(arg)
+	case "annfileorigin":
+		a.ShowOrigin = onOff(arg)
+	case "annaddrfrom", "annaddrto":
+		im.note("%s is not converted: announcements are posted with the area's address", t[0])
+	}
+	return nil
+}
+
 // fileArea converts htick's "FileArea <tag> <path|passthrough> [options]
 // [links]".
 func (im *importer) fileArea(t []string) error {
@@ -609,6 +657,18 @@ func (im *importer) finish() {
 	if im.ffixSet {
 		f := im.ffix
 		c.Filefix = &f
+	}
+	if a := im.ann; a != nil {
+		if len(a.Include) == 1 && a.Include[0] == "*" {
+			a.Include = nil // the default
+		}
+		if a.Area == "" {
+			im.note("announcement settings without AnnAreaTag; set file_announce.area")
+		}
+		c.FileAnnounce = a
+	}
+	if im.annMore {
+		im.note("more than one announcement group (AnnAreaTag); only the first is converted")
 	}
 	main := ""
 	if len(c.System.Addresses) > 0 {
@@ -697,7 +757,7 @@ func (im *importer) finish() {
 	}
 	sort.Strings(ign)
 	if len(ign) > 0 {
-		im.note("not converted (announcements, the nodelist and other features motoss does not have yet): %s", strings.Join(ign, ", "))
+		im.note("not converted (the nodelist and other features motoss does not have yet): %s", strings.Join(ign, ", "))
 	}
 	im.res.Config = c
 }

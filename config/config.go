@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -36,6 +37,8 @@ type Config struct {
 	Filefix *Areafix `yaml:"filefix,omitempty"`
 	// FileAreas are the file echoes.
 	FileAreas []FileAreaConfig `yaml:"file_areas,omitempty"`
+	// FileAnnounce posts the new files of file areas to an area.
+	FileAnnounce *FileAnnounce `yaml:"file_announce,omitempty"`
 }
 
 // Areafix configures the areafix or the filefix robot.
@@ -138,6 +141,22 @@ type AreaConfig struct {
 	Passthrough  bool     `yaml:"passthrough,omitempty"`
 	Links        []string `yaml:"links,omitempty"`
 	AreaSettings `yaml:",inline"`
+}
+
+// FileAnnounce configures announcements of new files (htick: Ann*).
+type FileAnnounce struct {
+	Area       string   `yaml:"area"`
+	Include    []string `yaml:"include,omitempty"`
+	Exclude    []string `yaml:"exclude,omitempty"`
+	Subject    string   `yaml:"subject,omitempty"`
+	From       string   `yaml:"from,omitempty"`
+	To         string   `yaml:"to,omitempty"`
+	Origin     string   `yaml:"origin,omitempty"`
+	ShowFrom   bool     `yaml:"show_from,omitempty"`
+	ShowOrigin bool     `yaml:"show_origin,omitempty"`
+	// Spool holds the files waiting to be announced (default: next to the
+	// message base).
+	Spool string `yaml:"spool,omitempty"`
 }
 
 // FileAreaSettings are the settings a file area can have.
@@ -353,6 +372,29 @@ func (c *Config) Toss() (toss.Config, error) {
 			ta.Links = append(ta.Links, la)
 		}
 		tc.FileAreas = append(tc.FileAreas, ta)
+	}
+
+	if fa := c.FileAnnounce; fa != nil {
+		tfa := &toss.FileAnnounce{Area: fa.Area, Include: fa.Include, Exclude: fa.Exclude, Subject: fa.Subject,
+			From: fa.From, To: fa.To, Origin: fa.Origin, ShowFrom: fa.ShowFrom, ShowOrigin: fa.ShowOrigin, Spool: fa.Spool}
+		if tfa.Spool == "" && c.Paths.MessageBase != "" {
+			tfa.Spool = filepath.Join(filepath.Dir(c.Paths.MessageBase), "file-announce.jsonl")
+		}
+		var target *toss.Area
+		for i := range tc.Areas {
+			if strings.EqualFold(tc.Areas[i].Tag, fa.Area) {
+				target = &tc.Areas[i]
+			}
+		}
+		switch {
+		case fa.Area == "":
+			fail("file_announce.area is not set")
+		case target == nil:
+			fail("file_announce.area %s is not an area", fa.Area)
+		case target.Passthrough:
+			fail("file_announce.area %s is a passthrough area, which keeps no messages", fa.Area)
+		}
+		tc.FileAnnounce = tfa
 	}
 
 	for i, r := range c.Routes {

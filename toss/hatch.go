@@ -101,6 +101,9 @@ func (t *Tosser) Hatch(h Hatch, st *Stats) error {
 	if err := t.forwardFile(area, tk, nil, h.File, stored, st); err != nil {
 		return err
 	}
+	if err := t.recordAnnounce(area, name, info.Size(), tk.Description(), "", our.String()); err != nil {
+		return err
+	}
 	st.Hatched++
 	t.Log.Printf("hatch: %s (%d bytes) into %s, sent to %d links", name, info.Size(), area.Tag, st.FilesForwarded-sent)
 	return nil

@@ -60,6 +60,8 @@ type Config struct {
 	// StaleTic is how long a TIC waits in the inbound for its file before
 	// it is set aside (default 48 hours).
 	StaleTic time.Duration
+	// FileAnnounce turns on announcements of new files; nil is off.
+	FileAnnounce *FileAnnounce
 
 	// BundleSize is the size at which a new bundle is started (default
 	// 500 KiB). PacketSize limits one outgoing packet (default 256 KiB).
@@ -358,6 +360,14 @@ func (c *Config) withDefaults() {
 	}
 	if c.StaleTic == 0 {
 		c.StaleTic = 48 * time.Hour
+	}
+	if fa := c.FileAnnounce; fa != nil {
+		if fa.Subject == "" {
+			fa.Subject = "New files"
+		}
+		if fa.To == "" {
+			fa.To = "All"
+		}
 	}
 	for i := range c.Links {
 		if c.Links[i].FileFlavor == "" {

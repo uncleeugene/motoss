@@ -25,8 +25,9 @@ on a busy node. Keep backups of your hpt setup while you try it.
   CRC, loops), stores the files with their descriptions in `files.bbs`,
   replaces older files, sends new ones on to subscribed links, and supports
   passthrough file areas and creating file areas from incoming files.
-- A FileFix robot with htick's commands, including `%RESEND`, and
-  `motoss hatch` to send files of your own.
+- A FileFix robot with htick's commands, including `%RESEND`,
+  `motoss hatch` to send files of your own, announcements of new files,
+  and purging of old ones.
 - Purges old messages using each area's age and size limits.
 - Runs safely alongside other runs: a second motoss waits for the first one
   to finish.
@@ -105,15 +106,16 @@ steps after it to run them in order in a single run:
 |---------|--------------|
 | `toss`  | Toss the inbound: store, forward and route mail, answer areafix and filefix. |
 | `tic`   | Process file echoes: check incoming TICs, store the files and send them on. |
+| `announce` | Post the new files of file echoes to the area in `file_announce`. |
 | `scan`  | Send messages written on this system, including areafix replies. |
 | `pack`  | Move packets waiting in the temporary outbound into the outbound. |
-| `purge` | Remove old messages by the areas' `purge_days` and `max_messages`. |
+| `purge` | Remove old messages by the areas' `purge_days` and `max_messages`, and old files by the file areas' `purge_days`. |
 
 Every run ends by packing the outbound. Typical calls:
 
 ```
 motoss -c motoss.yaml toss scan    # after a mailer session
-motoss -c motoss.yaml toss tic scan  # the same, with file echoes
+motoss -c motoss.yaml toss tic announce scan  # the same, with file echoes
 motoss -c motoss.yaml scan         # after writing mail in an editor
 motoss -c motoss.yaml purge        # once a day, from cron
 ```
@@ -130,7 +132,7 @@ if `log_file` is set, to that file as well.
 File areas are set up under `file_areas` in the configuration, with
 `paths.file_base` as their home; [motoss.example.yaml](motoss.example.yaml)
 explains the options. `import-hpt` converts htick's `FileArea`,
-`FileAreaBaseDir`, `PassFileAreaDir`, the filefix robot block and each
+`FileAreaBaseDir`, `PassFileAreaDir`, `-p`, the filefix robot block and each
 link's `ticpwd`, `filefixpwd`, `fileEchoFlavour` and `fileFixAutoCreate`.
 
 The `tic` step only accepts a TIC from a link subscribed to its area, with
@@ -155,6 +157,13 @@ area's links. `-r` names the files it replaces, here and at the links. The
 description (`-d`, once per line) is converted from UTF-8 to `--charset`,
 by default `area_defaults.charset`; without it, a ZIP file's FILE_ID.DIZ
 is used.
+
+New files, received or hatched, can be announced: with `file_announce` in
+the configuration, the `announce` step posts them, grouped by file area,
+to an echo or local area, and the next `scan` sends the post. `import-hpt`
+converts htick's announcement settings (`AnnAreaTag`, `AnnInclude`,
+`AnnSubj` and the rest). Files are removed `purge_days` after they arrived
+by the `purge` step.
 
 Files for links are queued like mail: a link that is in a session with the
 mailer gets its files at the next run. Each link gets its own TIC, which

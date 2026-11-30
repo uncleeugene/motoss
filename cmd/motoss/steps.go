@@ -53,6 +53,14 @@ var steps = []step{
 		},
 	},
 	{
+		name:  "announce",
+		usage: "post the new files of file echoes to file_announce.area (the next scan sends the post)",
+		run:   func(t *toss.Tosser, st *toss.Stats) error { return t.Announce(st) },
+		report: func(l *log.Logger, st *toss.Stats, took time.Duration) {
+			l.Printf("announce: %d files announced (%s)", st.Announced, took)
+		},
+	},
+	{
 		name:  "scan",
 		usage: "export messages written locally (by editors and areafix) to links",
 		run:   func(t *toss.Tosser, st *toss.Stats) error { return t.Export(st) },

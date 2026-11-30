@@ -22,6 +22,7 @@
 #            and filefix
 #     tic    process file echoes: check incoming TICs, store the files and
 #            send them on to links (see file_areas)
+#     announce  post the new files of file echoes (see file_announce)
 #     scan   export messages written locally (editors, areafix replies)
 #     pack   move packets waiting in temp_outbound into the outbound
 #     purge  remove old messages by purge_days and max_messages, and old
@@ -370,6 +371,35 @@ file_areas:
     links:
       - 2:5083/444
       - 2:5083/85.1
+
+# -----------------------------------------------------------------------------
+# Announcing new files (optional)
+# -----------------------------------------------------------------------------
+# The files received and hatched are collected, and the announce step posts
+# them, by file area, to an echo or local area (hpt: htick's Ann*
+# settings); the next scan sends the post. After a mailer session run
+# "toss tic announce scan", or announce once a day.
+file_announce:
+  # Required. The area the announcements are posted to.
+  area: 2.5083.INFO
+  # Optional. Patterns of the file areas announced (* and ?), and of those
+  # left out. Defaults: all, none.
+  include:
+    - "*"
+  exclude:
+    - FIDO.SOFT
+  # Optional. Defaults: "New files", system.sysop, All, system.name.
+  subject: New files
+  from: Filefix robot
+  to: All
+  origin: Jazz Station file echoes
+  # Optional. Show the link each file came from, and the system that
+  # hatched it. Default: false.
+  show_from: true
+  show_origin: true
+  # Optional. Where new files wait to be announced. Default:
+  # file-announce.jsonl next to the message base.
+  spool: /home/ftn/.data/mail/file-announce.jsonl
 
 # -----------------------------------------------------------------------------
 # Netmail routing (optional)

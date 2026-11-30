@@ -229,6 +229,18 @@ pktpwd pkt1
 FileArea NODEDIFF /data/files/nodediff -g FILES -d "Nodelist diffs" 2:5083/444 2:5083/85.1
 FileArea MY.FILES /srv/myfiles -a 2:5083/85 -p 30 2:5083/444
 FileArea FIDO.SOFT passthrough 2:5083/444 2:5083/85.1
+EchoArea 85.talks /m/talks -b squish 2:5083/85.1
+AnnounceSpool /var/spool/ann
+AnnAreaTag 85.talks
+AnnInclude *
+AnnExclude FIDO.*
+AnnSubj New files
+AnnFrom Filefix Robot
+AnnAddrFrom 2:5083/85.1
+AnnFileRFrom on
+AnnFileOrigin off
+AnnAreaTag other.area
+AnnSubj Ignored
 `)
 	res, err := Import(main, Options{})
 	if err != nil {
@@ -261,6 +273,16 @@ FileArea FIDO.SOFT passthrough 2:5083/444 2:5083/85.1
 	}
 	if c.LinkDefaults.FileAutoCreateArea == nil || c.LinkDefaults.FileAutoCreateArea.Group != "FILES" || up.FileAutoCreateArea != nil {
 		t.Errorf("file autocreate defaults: %+v, on the link %+v", c.LinkDefaults.FileAutoCreateArea, up.FileAutoCreateArea)
+	}
+	if a := c.FileAnnounce; a == nil || a.Area != "85.talks" || a.Include != nil || a.Exclude[0] != "FIDO.*" ||
+		a.Subject != "New files" || a.From != "Filefix Robot" || !a.ShowFrom || a.ShowOrigin {
+		t.Errorf("file announce: %+v", c.FileAnnounce)
+	}
+	notes := strings.Join(res.Notes, "\n")
+	for _, want := range []string{"AnnAddrFrom is not converted", "only the first is converted"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("notes lack %q:\n%s", want, notes)
+		}
 	}
 	if my.PurgeDays != 30 {
 		t.Errorf("MY.FILES purge days %d, want 30 (-p 30)", my.PurgeDays)
