@@ -120,3 +120,29 @@ func TestApplyNewFileArea(t *testing.T) {
 		t.Error("comments lost")
 	}
 }
+
+func TestApplyFilefixSubscription(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "motoss.yaml")
+	text := strings.Replace(commented, "  message_base: /m.sqlite\n", "  message_base: /m.sqlite\n  file_base: /files\n", 1) +
+		"file_areas:\n  # Nodelist diffs\n  - tag: NODEDIFF\n    links: [2:5083/444]\n"
+	os.WriteFile(path, []byte(text), 0o600)
+	c, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pt := ftn.Addr{Zone: 2, Net: 5083, Node: 85, Point: 1}
+	// An echo area of the same name must not be touched.
+	if err := Apply(path, c.EditsFor([]toss.Change{{Tag: "nodediff", Link: pt, Subscribe: true, File: true}})); err != nil {
+		t.Fatal(err)
+	}
+	c2, _ := Load(path)
+	if got := strings.Join(c2.FileAreas[0].Links, ","); got != "2:5083/444,2:5083/85.1" {
+		t.Errorf("NODEDIFF links %q", got)
+	}
+	if out, _ := os.ReadFile(path); !strings.Contains(string(out), "# Nodelist diffs") {
+		t.Error("comment lost")
+	}
+	if err := Apply(path, []Edit{{Tag: "RU.HOME", Link: "2:5083/444", Subscribe: true, File: true}}); err == nil || !strings.Contains(err.Error(), "file area RU.HOME") {
+		t.Errorf("an echo area edited as a file area: %v", err)
+	}
+}

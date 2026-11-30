@@ -21,6 +21,8 @@ type Edit struct {
 	Link        string // address; for Subscribe and Unsubscribe
 	Subscribe   bool
 	Unsubscribe bool
+	// File tells that Tag is a file area.
+	File        bool
 	NewArea     *AreaConfig
 	NewFileArea *FileAreaConfig
 }
@@ -65,6 +67,9 @@ func Apply(path string, edits []Edit) error {
 			continue
 		}
 		areas := section("areas")
+		if e.File {
+			areas = section("file_areas")
+		}
 		if e.NewArea != nil {
 			if findArea(areas, e.NewArea.Tag) != nil {
 				continue
@@ -78,7 +83,11 @@ func Apply(path string, edits []Edit) error {
 		}
 		area := findArea(areas, e.Tag)
 		if area == nil {
-			return fmt.Errorf("config: area %s is not in %s", e.Tag, path)
+			kind := "area"
+			if e.File {
+				kind = "file area"
+			}
+			return fmt.Errorf("config: %s %s is not in %s", kind, e.Tag, path)
 		}
 		links := valueOf(area, "links")
 		if links == nil {
@@ -172,7 +181,7 @@ func sameAddress(a, b string) bool {
 func (c *Config) EditsFor(changes []toss.Change) []Edit {
 	var out []Edit
 	for _, ch := range changes {
-		e := Edit{Tag: ch.Tag, Link: ch.Link.String(), Subscribe: ch.Subscribe, Unsubscribe: ch.Unsubscribe}
+		e := Edit{Tag: ch.Tag, Link: ch.Link.String(), Subscribe: ch.Subscribe, Unsubscribe: ch.Unsubscribe, File: ch.File}
 		if a := ch.NewArea; a != nil {
 			ac := AreaConfig{Tag: a.Tag, Description: a.Description}
 			for _, l := range a.Links {

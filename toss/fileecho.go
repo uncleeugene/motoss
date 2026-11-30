@@ -238,13 +238,8 @@ func (t *Tosser) forwardFile(area *FileArea, tk *tic.Tic, from *Link, file, stor
 		return nil
 	}
 
-	our := area.AKA
-	if our.Zone == 0 {
-		our = t.cfg.main()
-	}
-	now := t.Now().UTC()
-	path := append(append([]string(nil), tk.Path...),
-		fmt.Sprintf("%s %d %s", our, now.Unix(), now.Format("Mon Jan 02 15:04:05 2006 UTC")))
+	our := t.fileAKA(area)
+	path := append(append([]string(nil), tk.Path...), t.pathLine(our))
 	addSeen(our.String())
 	addSeen(from.Addr.String())
 	for _, l := range targets {
@@ -263,26 +258,100 @@ func (t *Tosser) forwardFile(area *FileArea, tk *tic.Tic, from *Link, file, stor
 			}
 		}
 		out := *tk
-		out.From = our.String()
-		if area.AKA.Zone == 0 {
-			out.From = t.cfg.ourAKA(l).String()
-		}
-		out.To = l.Addr.String()
-		out.Pw = l.ticPassword()
-		out.Created = "by " + t.cfg.ProductName
 		out.Path, out.SeenBy = path, seenBy
-		ticPath, err := t.writeOutTic(l, out.Bytes())
-		if err != nil {
+		if err := t.sendFile(area, &out, l, prefix+src, st); err != nil {
 			return err
 		}
-		if err := t.queueFlow(l, []string{prefix + src, "^" + ticPath}); err != nil {
-			return err
-		}
-		st.FilesForwarded++
-		st.fileArea(area.Tag).Forwarded++
-		st.link(l.Addr).FilesOut++
 	}
 	return nil
+}
+
+// sendFile addresses a TIC to a link and queues it with the file (a flow
+// file line: the path with its prefix).
+func (t *Tosser) sendFile(area *FileArea, tk *tic.Tic, l *Link, fileLine string, st *Stats) error {
+	tk.From = t.fileAKA(area).String()
+	if area.AKA.Zone == 0 {
+		tk.From = t.cfg.ourAKA(l).String()
+	}
+	tk.To = l.Addr.String()
+	tk.Pw = l.ticPassword()
+	tk.Created = "by " + t.cfg.ProductName
+	ticPath, err := t.writeOutTic(l, tk.Bytes())
+	if err != nil {
+		return err
+	}
+	if err := t.queueFlow(l, []string{fileLine, "^" + ticPath}); err != nil {
+		return err
+	}
+	st.FilesForwarded++
+	st.fileArea(area.Tag).Forwarded++
+	st.link(l.Addr).FilesOut++
+	return nil
+}
+
+func (t *Tosser) fileAKA(area *FileArea) ftn.Addr {
+	if area.AKA.Zone != 0 {
+		return area.AKA
+	}
+	return t.cfg.main()
+}
+
+// pathLine is this system's TIC Path entry: the address, the time in Unix
+// seconds and as text.
+func (t *Tosser) pathLine(our ftn.Addr) string {
+	now := t.Now().UTC()
+	return fmt.Sprintf("%s %d %s", our, now.Unix(), now.Format("Mon Jan 02 15:04:05 2006 UTC"))
+}
+
+// resendFile sends a file of a file area to a link again (filefix
+// %RESEND), with a TIC made from what is known here: its description in
+// files.bbs, size and CRC. It returns the status for the reply.
+func (t *Tosser) resendFile(name, tag string, l *Link, st *Stats) (string, error) {
+	area := t.cfg.fileArea(tag)
+	switch {
+	case area == nil:
+		return "not found", nil
+	case area.Passthrough:
+		return "passthrough area, no files kept", nil
+	case strings.ContainsAny(name, `/\:`) || name == "." || name == ".." || strings.EqualFold(name, filesBBS):
+		return "no such file", nil
+	}
+	dir := t.cfg.fileAreaDir(area)
+	path, err := findFile(dir, name)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && path == "") {
+		return "no such file", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	crc, err := crcFile(path)
+	if err != nil {
+		return "", err
+	}
+	name = filepath.Base(path)
+	our := t.fileAKA(area)
+	tk := &tic.Tic{Area: strings.ToUpper(area.Tag), AreaDesc: area.Description, File: name,
+		Size: info.Size(), CRC: crc, HasCRC: true, Origin: our.String(),
+		Path: []string{t.pathLine(our)}, SeenBy: []string{our.String(), l.Addr.String()}}
+	desc, err := description(dir, name)
+	if err != nil {
+		return "", err
+	}
+	if len(desc) > 0 {
+		tk.Desc = desc[:1]
+	}
+	if len(desc) > 1 {
+		tk.LDesc = desc
+	}
+	if err := t.sendFile(area, tk, l, path, st); err != nil {
+		return "", err
+	}
+	t.Log.Printf("filefix: %s of %s sent again to %s", name, area.Tag, l.Addr)
+	return "sent", nil
 }
 
 // writeOutTic writes a TIC for a link into its outbound directory under a
@@ -461,23 +530,59 @@ func setDescription(dir, name string, desc []string) error {
 	return os.Rename(tmp, path)
 }
 
-// findFile finds a file in dir by name, in any case. It returns "" if
+// description reads the description of a file from the directory's
+// files.bbs (see setDescription); nil if it has none.
+func description(dir, name string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, filesBBS))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	in := false
+	for _, l := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
+		if l == "" {
+			in = false
+			continue
+		}
+		if strings.ContainsAny(l[:1], " \t+|") {
+			if in {
+				out = append(out, strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "+|")))
+			}
+			continue
+		}
+		first, rest, _ := strings.Cut(l, " ")
+		if in = strings.EqualFold(first, name); in {
+			out = []string{strings.TrimSpace(rest)}
+		}
+	}
+	return out, nil
+}
+
+// findFile finds a file in dir by name, in any case, preferring the exact
+// name. The path it returns has the name as it is on disk (which a file
+// system that ignores case would not tell from a stat). It returns "" if
 // there is none.
 func findFile(dir, name string) (string, error) {
-	p := filepath.Join(dir, name)
-	if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
-		return p, nil
-	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", err
 	}
+	found := ""
 	for _, e := range entries {
-		if e.Type().IsRegular() && strings.EqualFold(e.Name(), name) {
-			return filepath.Join(dir, e.Name()), nil
+		if !e.Type().IsRegular() {
+			continue
+		}
+		if e.Name() == name {
+			return filepath.Join(dir, name), nil
+		}
+		if found == "" && strings.EqualFold(e.Name(), name) {
+			found = filepath.Join(dir, e.Name())
 		}
 	}
-	return "", nil
+	return found, nil
 }
 
 func crcFile(path string) (uint32, error) {

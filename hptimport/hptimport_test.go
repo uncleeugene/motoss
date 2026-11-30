@@ -176,7 +176,9 @@ func TestImportRealConfig(t *testing.T) {
 		t.Errorf("areafix from the robot blocks: %+v", c.Areafix)
 	}
 	for _, l := range tc.Links {
-		if l.Addr.Point == 1 && (l.AreafixPassword == "" || strings.Join(l.Groups, ",") != "LOCAL,FIDO") {
+		// The areafix password is left out when it is the packet password,
+		// motoss's default; either way there is one.
+		if l.Addr.Point == 1 && ((l.AreafixPassword == "" && l.Password == "") || strings.Join(l.Groups, ",") != "LOCAL,FIDO") {
 			t.Errorf("point 1 areafix password %q, groups %v", l.AreafixPassword, l.Groups)
 		}
 	}
@@ -262,5 +264,63 @@ FileArea FIDO.SOFT passthrough 2:5083/444 2:5083/85.1
 	}
 	if notes := strings.Join(res.Notes, "\n"); !strings.Contains(notes, "MY.FILES: -p (purge)") || strings.Contains(notes, "tic4") {
 		t.Errorf("notes:\n%s", notes)
+	}
+}
+
+func TestImportFilefix(t *testing.T) {
+	dir := t.TempDir()
+	main := write(t, dir, "husky.cfg", `
+address 2:5083/85
+inbound /in/unprot
+protinbound /in
+tempinbound /in/temp
+outbound /out/outbound
+msgbasedir /data/mail/echomail
+netmailarea NETMAIL /data/netmail -b squish
+badarea BAD /data/bad -b squish
+robot default
+killrequests no
+robot areafix
+fromname Areafix robot
+robot filefix
+fromname Filefix robot
+helpfile /etc/ftn/filefix.hlp
+link Uplink
+aka 2:5083/444
+password up4
+filefixpwd ff4
+link Point
+aka 2:5083/85.1
+password sess1
+pktpwd pkt1
+link Point Two
+aka 2:5083/85.2
+password pt2
+filefixpwd pt2
+`)
+	res, err := Import(main, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := res.Config
+	if _, err := c.Toss(); err != nil {
+		t.Fatalf("converted configuration is invalid: %v", err)
+	}
+	if c.Filefix == nil || c.Filefix.FromName != "Filefix robot" || c.Filefix.HelpFile != "/etc/ftn/filefix.hlp" || !c.Filefix.KeepRequests {
+		t.Errorf("filefix: %+v", c.Filefix)
+	}
+	if c.Areafix == nil || c.Areafix.FromName != "Areafix robot" || c.Areafix.HelpFile != "" || !c.Areafix.KeepRequests {
+		t.Errorf("areafix: %+v", c.Areafix)
+	}
+	up, pt, pt2 := c.Links[0], c.Links[1], c.Links[2]
+	if up.FilefixPassword != "ff4" {
+		t.Errorf("uplink filefix password %q", up.FilefixPassword)
+	}
+	// fidoconfig gives robots the link password, not pktpwd.
+	if pt.Password != "pkt1" || pt.AreafixPassword != "sess1" || pt.FilefixPassword != "sess1" {
+		t.Errorf("point passwords: packet %q, areafix %q, filefix %q", pt.Password, pt.AreafixPassword, pt.FilefixPassword)
+	}
+	if pt2.FilefixPassword != "" {
+		t.Errorf("a filefix password equal to the default was kept: %q", pt2.FilefixPassword)
 	}
 }

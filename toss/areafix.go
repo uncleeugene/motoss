@@ -22,27 +22,56 @@ type Change struct {
 	Link        ftn.Addr
 	Subscribe   bool
 	Unsubscribe bool
+	// File tells that Tag is a file area (filefix).
+	File bool
 	// NewArea is set for an area created from incoming echomail.
 	NewArea *Area
 	// NewFileArea is set for a file area created from an incoming TIC.
 	NewFileArea *FileArea
 }
 
-func (t *Tosser) isRobot(to []byte) bool {
-	for _, n := range t.cfg.Areafix.Names {
-		if strings.EqualFold(strings.TrimSpace(string(to)), n) {
-			return true
-		}
-	}
-	return false
+// robot is the areafix or the filefix robot.
+type robot struct {
+	name string // in reply subjects: "Areafix", "Filefix"
+	cfg  *AreafixConfig
+	file bool // works on file areas
 }
 
-// areafix handles a request to the areafix robot straight from the packet
-// (hpt: areafixfrompkt), checks it as hpt does, applies the subscription
-// changes and queues the replies as local netmail for the export step.
-func (t *Tosser) areafix(b msgbase.Base, msg *msgbase.Message, link *Link, out *outbox, st *Stats) error {
-	st.Areafix++
-	if t.cfg.Areafix.KeepRequests {
+// robotFor returns the robot a netmail addressed to name is for, or nil.
+func (t *Tosser) robotFor(name []byte) *robot {
+	n := strings.TrimSpace(string(name))
+	for _, r := range []*robot{{"Areafix", &t.cfg.Areafix, false}, {"Filefix", &t.cfg.Filefix, true}} {
+		for _, rn := range r.cfg.Names {
+			if strings.EqualFold(n, rn) {
+				return r
+			}
+		}
+	}
+	return nil
+}
+
+func (r *robot) password(l *Link) string {
+	pwd := l.AreafixPassword
+	if r.file {
+		pwd = l.FilefixPassword
+	}
+	if pwd == "" {
+		pwd = l.Password
+	}
+	return pwd
+}
+
+// areafix handles a request to the areafix or filefix robot straight from
+// the packet (hpt: areafixfrompkt), checks it as hpt does, applies the
+// subscription changes and queues the replies as local netmail for the
+// export step.
+func (t *Tosser) areafix(b msgbase.Base, msg *msgbase.Message, link *Link, rb *robot, out *outbox, st *Stats) error {
+	if rb.file {
+		st.Filefix++
+	} else {
+		st.Areafix++
+	}
+	if rb.cfg.KeepRequests {
 		req := *msg
 		req.AreaID = t.areaIDs[strings.ToUpper(t.cfg.NetmailArea)]
 		if err := b.Add(&req); err != nil {
@@ -51,7 +80,7 @@ func (t *Tosser) areafix(b msgbase.Base, msg *msgbase.Message, link *Link, out *
 	}
 	from, err := ftn.ParseAddr(msg.OrigAddr)
 	if err != nil {
-		return t.toBad(b, msg, "", "areafix request without a sender address", st)
+		return t.toBad(b, msg, "", strings.ToLower(rb.name)+" request without a sender address", st)
 	}
 	var violation string
 	switch {
@@ -60,64 +89,84 @@ func (t *Tosser) areafix(b msgbase.Base, msg *msgbase.Message, link *Link, out *
 	case !link.Addr.Is4D(from):
 		violation = "different pkt and msg addresses"
 	default:
-		pwd := link.AreafixPassword
-		if pwd == "" {
-			pwd = link.Password
-		}
-		if pwd != "" && !strings.EqualFold(strings.TrimSpace(string(msg.Subject)), pwd) {
+		if pwd := rb.password(link); pwd != "" && !strings.EqualFold(strings.TrimSpace(string(msg.Subject)), pwd) {
 			violation = "password error"
 		}
 	}
 	if violation != "" {
-		t.Log.Printf("areafix: security violation from %s: %s", from, violation)
-		return t.robotReply(b, msg, from, link, areafix.SecurityViolation(violation))
+		t.Log.Printf("%s: security violation from %s: %s", strings.ToLower(rb.name), from, violation)
+		return t.robotReply(b, msg, from, link, rb, areafix.SecurityViolation(rb.name, violation))
 	}
 
-	req := areafix.Request{Groups: link.Groups, System: t.cfg.ourAKA(link).String(), Link: link.Addr.String()}
+	req := areafix.Request{Robot: rb.name, Groups: link.Groups, System: t.cfg.ourAKA(link).String(), Link: link.Addr.String()}
 	for _, l := range msgtext.Parse(msg.Text).Body() {
 		req.Lines = append(req.Lines, strings.TrimPrefix(string(l.Raw), "\n"))
 	}
-	for _, a := range t.cfg.Areas {
-		if a.Kind == msgbase.Echo {
+	if rb.file {
+		for _, a := range t.cfg.FileAreas {
 			req.Areas = append(req.Areas, areafix.Area{Tag: a.Tag, Description: a.Description, Group: a.Group, Linked: a.subscribed(link.Addr)})
 		}
+	} else {
+		for _, a := range t.cfg.Areas {
+			if a.Kind == msgbase.Echo {
+				req.Areas = append(req.Areas, areafix.Area{Tag: a.Tag, Description: a.Description, Group: a.Group, Linked: a.subscribed(link.Addr)})
+			}
+		}
 	}
-	if t.cfg.Areafix.HelpFile != "" {
-		if help, err := os.ReadFile(t.cfg.Areafix.HelpFile); err == nil {
+	if rb.cfg.HelpFile != "" {
+		if help, err := os.ReadFile(rb.cfg.HelpFile); err == nil {
 			req.Help = string(help)
 		} else {
-			t.Log.Printf("areafix: help file: %v", err)
+			t.Log.Printf("%s: help file: %v", strings.ToLower(rb.name), err)
 		}
 	}
-	var rescanErr error
-	req.Rescan = func(tag string, count, days int) (int, bool) {
-		n, ok, err := t.rescan(b, tag, count, days, link, out, st)
-		if err != nil && rescanErr == nil {
-			rescanErr = err
+	var workErr error
+	if rb.file {
+		req.Resend = func(file, tag string) string {
+			status, err := t.resendFile(file, tag, link, st)
+			if err != nil && workErr == nil {
+				workErr = err
+			}
+			return status
 		}
-		return n, ok
+	} else {
+		req.Rescan = func(tag string, count, days int) (int, bool) {
+			n, ok, err := t.rescan(b, tag, count, days, link, out, st)
+			if err != nil && workErr == nil {
+				workErr = err
+			}
+			return n, ok
+		}
 	}
 	res := areafix.Process(req)
-	if rescanErr != nil {
-		return rescanErr
+	if workErr != nil {
+		return workErr
 	}
 
 	var changes []Change
 	for _, c := range res.Changes {
-		a := t.cfg.area(c.Tag)
-		if c.Subscribe {
-			a.Links = append(a.Links, link.Addr)
+		var links *[]ftn.Addr
+		var tag string
+		if rb.file {
+			a := t.cfg.fileArea(c.Tag)
+			links, tag = &a.Links, a.Tag
 		} else {
-			kept := a.Links[:0]
-			for _, l := range a.Links {
+			a := t.cfg.area(c.Tag)
+			links, tag = &a.Links, a.Tag
+		}
+		if c.Subscribe {
+			*links = append(*links, link.Addr)
+		} else {
+			kept := (*links)[:0]
+			for _, l := range *links {
 				if !l.Is4D(link.Addr) {
 					kept = append(kept, l)
 				}
 			}
-			a.Links = kept
+			*links = kept
 		}
-		changes = append(changes, Change{Tag: a.Tag, Link: link.Addr, Subscribe: c.Subscribe, Unsubscribe: !c.Subscribe})
-		t.Log.Printf("areafix: %s %s %s", link.Addr, map[bool]string{true: "subscribed to", false: "unsubscribed from"}[c.Subscribe], strings.ToUpper(a.Tag))
+		changes = append(changes, Change{Tag: tag, Link: link.Addr, Subscribe: c.Subscribe, Unsubscribe: !c.Subscribe, File: rb.file})
+		t.Log.Printf("%s: %s %s %s", strings.ToLower(rb.name), link.Addr, map[bool]string{true: "subscribed to", false: "unsubscribed from"}[c.Subscribe], strings.ToUpper(tag))
 	}
 	if len(changes) > 0 && t.OnChange != nil {
 		if err := t.OnChange(changes); err != nil {
@@ -125,7 +174,7 @@ func (t *Tosser) areafix(b msgbase.Base, msg *msgbase.Message, link *Link, out *
 		}
 	}
 	for _, r := range res.Replies {
-		if err := t.robotReply(b, msg, from, link, r); err != nil {
+		if err := t.robotReply(b, msg, from, link, rb, r); err != nil {
 			return err
 		}
 	}
@@ -179,7 +228,7 @@ const maxReply = 16 << 10
 
 // robotReply stores a reply from the robot as local netmail to the sender
 // of req, to be sent by the export step.
-func (t *Tosser) robotReply(b msgbase.Base, req *msgbase.Message, to ftn.Addr, link *Link, r areafix.Reply) error {
+func (t *Tosser) robotReply(b msgbase.Base, req *msgbase.Message, to ftn.Addr, link *Link, rb *robot, r areafix.Reply) error {
 	our := t.cfg.ourAKA(link)
 	parts := splitText(r.Text, maxReply)
 	for i, part := range parts {
@@ -210,7 +259,7 @@ func (t *Tosser) robotReply(b msgbase.Base, req *msgbase.Message, to ftn.Addr, l
 		now := t.Now()
 		m := msgbase.Message{
 			AreaID: t.areaIDs[strings.ToUpper(t.cfg.NetmailArea)],
-			From:   []byte(t.cfg.Areafix.FromName), To: req.From, Subject: []byte(truncate(subject, 71)),
+			From:   []byte(rb.cfg.FromName), To: req.From, Subject: []byte(truncate(subject, 71)),
 			OrigAddr: our.String(), DestAddr: to.String(),
 			WrittenAt: now, ArrivedAt: now,
 			Attr: 0x0001 | 0x0080 | 0x0100, // private, kill/sent, local (hpt: loc pvt k/s)

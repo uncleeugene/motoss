@@ -72,9 +72,12 @@ type Config struct {
 	SystemName, Sysop string
 
 	Areafix AreafixConfig
+	// Filefix is the robot for file area subscriptions (default names
+	// FileFix, FileMgr, AllFix; signed "Filefix robot").
+	Filefix AreafixConfig
 }
 
-// AreafixConfig configures the areafix robot.
+// AreafixConfig configures the areafix or the filefix robot.
 type AreafixConfig struct {
 	// Names the robot answers to (default AreaFix, AreaMgr).
 	Names []string
@@ -95,8 +98,10 @@ type Link struct {
 	OurAKA   ftn.Addr
 	Password string
 	// AreafixPassword is the subject areafix requests must carry (default:
-	// Password; none if both are empty).
+	// Password; none if both are empty). FilefixPassword is the same for
+	// filefix.
 	AreafixPassword string
+	FilefixPassword string
 	// Groups are the area groups the link may subscribe to; empty means
 	// all.
 	Groups []string
@@ -324,6 +329,12 @@ func (c *Config) withDefaults() {
 	}
 	if c.Areafix.FromName == "" {
 		c.Areafix.FromName = "Areafix robot"
+	}
+	if len(c.Filefix.Names) == 0 {
+		c.Filefix.Names = []string{"FileFix", "FileMgr", "AllFix"}
+	}
+	if c.Filefix.FromName == "" {
+		c.Filefix.FromName = "Filefix robot"
 	}
 	if c.DefaultZone == 0 && len(c.Addresses) > 0 {
 		c.DefaultZone = c.Addresses[0].Zone

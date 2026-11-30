@@ -31,7 +31,7 @@ type step struct {
 var steps = []step{
 	{
 		name:  "toss",
-		usage: "toss the inbound: store, forward and route mail, answer areafix",
+		usage: "toss the inbound: store, forward and route mail, answer areafix and filefix",
 		run: func(t *toss.Tosser, st *toss.Stats) error {
 			if err := t.ExpireDupes(); err != nil {
 				return err
@@ -39,8 +39,8 @@ var steps = []step{
 			return t.TossInbound(st)
 		},
 		report: func(l *log.Logger, st *toss.Stats, took time.Duration) {
-			l.Printf("toss: %d packets: %d echomail, %d netmail; stored %d, passthrough %d, dupes %d, bad %d; forwarded %d, routed %d, areafix %d (%s)",
-				st.Packets, st.Echomail, st.Netmail, st.Stored, st.Passthrough, st.Dupes, st.Bad, st.Forwarded, st.Routed, st.Areafix, took)
+			l.Printf("toss: %d packets: %d echomail, %d netmail; stored %d, passthrough %d, dupes %d, bad %d; forwarded %d, routed %d, areafix %d, filefix %d (%s)",
+				st.Packets, st.Echomail, st.Netmail, st.Stored, st.Passthrough, st.Dupes, st.Bad, st.Forwarded, st.Routed, st.Areafix, st.Filefix, took)
 		},
 	},
 	{

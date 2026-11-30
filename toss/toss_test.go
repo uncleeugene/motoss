@@ -152,6 +152,9 @@ func (e *env) outbound(a ftn.Addr) (msgs []outMsg, flows []string) {
 			flows = append(flows, filepath.Base(fp))
 		}
 		for _, b := range entries {
+			if !bundle.IsBundleName(filepath.Base(b)) {
+				continue // a file of a file echo, or its TIC
+			}
 			zr, err := zip.OpenReader(b)
 			if err != nil {
 				e.t.Fatalf("bundle %s: %v", b, err)

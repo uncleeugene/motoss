@@ -31,11 +31,14 @@ type Config struct {
 	EchoAreas    []AreaConfig  `yaml:"areas"`
 	Routes       []RouteConfig `yaml:"routes,omitempty"`
 	Areafix      *Areafix      `yaml:"areafix,omitempty"`
+	// Filefix configures the robot for file areas, as Areafix does for
+	// echo areas.
+	Filefix *Areafix `yaml:"filefix,omitempty"`
 	// FileAreas are the file echoes.
 	FileAreas []FileAreaConfig `yaml:"file_areas,omitempty"`
 }
 
-// Areafix configures the areafix robot.
+// Areafix configures the areafix or the filefix robot.
 type Areafix struct {
 	Names        []string `yaml:"names,omitempty"`
 	FromName     string   `yaml:"from_name,omitempty"`
@@ -106,6 +109,8 @@ type LinkConfig struct {
 	Password string `yaml:"password,omitempty"`
 	// AreafixPassword is for areafix requests (when that is implemented).
 	AreafixPassword string `yaml:"areafix_password,omitempty"`
+	// FilefixPassword is for filefix requests (default: Password).
+	FilefixPassword string `yaml:"filefix_password,omitempty"`
 	// TicPassword is for TIC files (default: Password).
 	TicPassword  string `yaml:"tic_password,omitempty"`
 	LinkSettings `yaml:",inline"`
@@ -244,6 +249,10 @@ func (c *Config) Toss() (toss.Config, error) {
 		tc.Areafix = toss.AreafixConfig{Names: c.Areafix.Names, FromName: c.Areafix.FromName,
 			HelpFile: c.Areafix.HelpFile, KeepRequests: c.Areafix.KeepRequests}
 	}
+	if c.Filefix != nil {
+		tc.Filefix = toss.AreafixConfig{Names: c.Filefix.Names, FromName: c.Filefix.FromName,
+			HelpFile: c.Filefix.HelpFile, KeepRequests: c.Filefix.KeepRequests}
+	}
 
 	seen := map[string]bool{}
 	for i, l := range c.Links {
@@ -257,6 +266,7 @@ func (c *Config) Toss() (toss.Config, error) {
 			EchoFlavor:       flavor(what+".echo_flavor", s.EchoFlavor),
 			NetFlavor:        flavor(what+".netmail_flavor", s.NetmailFlavor),
 			TicPassword:      l.TicPassword,
+			FilefixPassword:  l.FilefixPassword,
 			FileFlavor:       flavor(what+".file_flavor", s.FileFlavor),
 			FileAutoCreate:   s.FileAutoCreate != nil && *s.FileAutoCreate,
 		}

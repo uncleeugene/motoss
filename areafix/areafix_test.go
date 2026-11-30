@@ -135,3 +135,42 @@ func TestRescan(t *testing.T) {
 		t.Errorf("no rescan support:\n%s", res.Replies[0].Text)
 	}
 }
+
+func TestFilefixRobot(t *testing.T) {
+	r := req("+su.general", "%HELP", "%LIST")
+	r.Robot = "Filefix"
+	res := Process(r)
+	var subjects []string
+	for _, rep := range res.Replies {
+		subjects = append(subjects, rep.Subject)
+	}
+	if got := strings.Join(subjects, "|"); got != "Filefix reply: node change request|Filefix reply: help request|Filefix reply: list request" {
+		t.Errorf("subjects %q", got)
+	}
+	if !strings.Contains(res.Replies[1].Text, "%RESEND") {
+		t.Errorf("filefix help does not mention %%RESEND:\n%s", res.Replies[1].Text)
+	}
+	if v := SecurityViolation("Filefix", "password error"); v.Subject != "Filefix reply: security violation" {
+		t.Errorf("violation subject %q", v.Subject)
+	}
+}
+
+func TestResend(t *testing.T) {
+	var asked []string
+	r := req("%RESEND nodediff.z48 ru.home", "%resend a.zip RU.HUSKY", "%RESEND a.zip 85.talks", "%RESEND a.zip no.such", "%RESEND only-one")
+	r.Resend = func(file, tag string) string { asked = append(asked, file+"@"+tag); return "sent" }
+	res := Process(r)
+	if strings.Join(asked, " ") != "nodediff.z48@ru.home" {
+		t.Errorf("resend asked for %q", asked)
+	}
+	text := res.Replies[0].Text
+	for _, want := range []string{"nodediff.z48 RU.HOME", "sent", "a.zip RU.HUSKY", "is not linked for resend", "no access", "NO.SUCH", "not found", "error line"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("reply lacks %q:\n%s", want, text)
+		}
+	}
+	r.Resend = nil
+	if text := Process(req("%RESEND x ru.home")).Replies[0].Text; !strings.Contains(text, "resend is not supported") {
+		t.Errorf("without Resend:\n%s", text)
+	}
+}

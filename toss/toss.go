@@ -37,6 +37,7 @@ type Stats struct {
 	Exported    int `json:"exported,omitempty"`  // local messages exported
 	Purged      int `json:"purged,omitempty"`    // old messages removed
 	Areafix     int `json:"areafix,omitempty"`   // areafix requests processed
+	Filefix     int `json:"filefix,omitempty"`   // filefix requests processed
 	// File echoes: files received (dupes not counted), their size,
 	// duplicates dropped and copies sent to links.
 	Tics           int   `json:"tics,omitempty"`
@@ -107,7 +108,7 @@ func (st *Stats) link(addr ftn.Addr) *LinkStats {
 // Empty reports whether nothing was counted.
 func (st *Stats) Empty() bool {
 	return st.Packets == 0 && st.Bundles == 0 && st.Echomail == 0 && st.Netmail == 0 && st.Bad == 0 &&
-		st.Forwarded == 0 && st.Routed == 0 && st.Exported == 0 && st.Purged == 0 && st.Areafix == 0 &&
+		st.Forwarded == 0 && st.Routed == 0 && st.Exported == 0 && st.Purged == 0 && st.Areafix == 0 && st.Filefix == 0 &&
 		st.Tics == 0 && st.FileDupes == 0 && st.FilesForwarded == 0 &&
 		len(st.Areas) == 0 && len(st.Links) == 0 && len(st.FileAreas) == 0
 }
@@ -691,8 +692,8 @@ func (t *Tosser) netmail(b msgbase.Base, m *pkt.Message, msg *msgbase.Message, l
 	if err != nil {
 		return t.toBad(b, msg, "", "netmail without a destination", st)
 	}
-	if t.cfg.isOurs(dest) && t.isRobot(msg.To) {
-		return t.areafix(b, msg, link, out, st)
+	if rb := t.robotFor(msg.To); rb != nil && t.cfg.isOurs(dest) {
+		return t.areafix(b, msg, link, rb, out, st)
 	}
 	if t.cfg.isOurs(dest) {
 		id, ok := t.areaIDs[strings.ToUpper(t.cfg.NetmailArea)]

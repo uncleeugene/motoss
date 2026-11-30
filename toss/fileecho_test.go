@@ -1,6 +1,7 @@
 package toss
 
 import (
+	"bytes"
 	"fmt"
 	"hash/crc32"
 	"os"
@@ -345,5 +346,79 @@ func TestSetDescription(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(dir, "files.bbs"))
 	if want := "b.zip\r\nA.ZIP again\r\n"; string(data) != want {
 		t.Errorf("files.bbs: %q, want %q", data, want)
+	}
+}
+
+func ffixRequest(pw string, lines ...string) pm {
+	return pm{from: "Point Two", to: "FileFix", subj: pw,
+		text: "\x01MSGID: 2:5083/85.2 bbbb0001\r" + strings.Join(lines, "\r") + "\r--- GoldED+\r",
+		orig: "2:5083/85.2", dest: "2:5083/85"}
+}
+
+func TestFilefix(t *testing.T) {
+	e := newFileEnv(t)
+	dir := filepath.Join(e.dir, "files", "nodediff")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "nodediff.z41"), []byte("diff 41"), 0o644)
+	os.WriteFile(filepath.Join(dir, "files.bbs"), []byte("nodediff.z41 Nodediff 41\r\n             zone 2\r\n"), 0o644)
+	var saved []Change
+	e.ts.OnChange = func(c []Change) error { saved = append(saved, c...); return nil }
+
+	// Point 2 subscribes to NODEDIFF, asks for a file again, and for its
+	// subscriptions.
+	e.packet(e.cfg.SecureInbound, "2:5083/85.2", "pt2",
+		ffixRequest("PT2", "+nodediff", "%RESEND NODEDIFF.Z41 nodediff", "%RESEND gone.zip NODEDIFF", "%QUERY"))
+	st := e.run()
+	if st.Filefix != 1 || st.Areafix != 0 || st.FilesForwarded != 1 {
+		t.Fatalf("stats: filefix %d, areafix %d, files sent %d", st.Filefix, st.Areafix, st.FilesForwarded)
+	}
+	if len(saved) != 1 || !saved[0].File || !saved[0].Subscribe || saved[0].Tag != "NODEDIFF" || !saved[0].Link.Is4D(addr("2:5083/85.2")) {
+		t.Fatalf("saved changes %+v", saved)
+	}
+	if !e.ts.cfg.fileArea("NODEDIFF").subscribed(addr("2:5083/85.2")) {
+		t.Error("not subscribed in the running configuration")
+	}
+
+	lines, tics := e.sentFiles("2:5083/85.2", bso.Normal)
+	if len(lines) != 2 || lines[0] != filepath.Join(dir, "nodediff.z41") || len(tics) != 1 {
+		t.Fatalf("flow file: %q", lines)
+	}
+	tk := tics[0]
+	if tk.File != "nodediff.z41" || tk.Size != 7 || !tk.HasCRC || tk.Pw != "pt2" || tk.To != "2:5083/85.2" ||
+		strings.Join(tk.Desc, "|") != "Nodediff 41" || strings.Join(tk.LDesc, "|") != "Nodediff 41|zone 2" {
+		t.Errorf("resent TIC: %+v", tk)
+	}
+
+	msgs, _ := e.outbound(addr("2:5083/85.2"))
+	if len(msgs) != 2 {
+		t.Fatalf("%d replies", len(msgs))
+	}
+	nc, q := msgs[0].msg, msgs[1].msg
+	if string(nc.Subject) != "Filefix reply: node change request" || string(nc.From) != "Filefix robot" || string(q.Subject) != "Filefix reply: linked request" {
+		t.Errorf("replies: %q from %q, %q", nc.Subject, nc.From, q.Subject)
+	}
+	for _, want := range []string{"NODEDIFF", "added", "sent", "gone.zip NODEDIFF", "no such file"} {
+		if !bytes.Contains(nc.Text, []byte(want)) {
+			t.Errorf("reply lacks %q:\n%s", want, nc.Text)
+		}
+	}
+}
+
+func TestFilefixPassword(t *testing.T) {
+	e := newFileEnv(t)
+	e.cfg.Links[3].FilefixPassword = "ffix2"
+	e.rebuild()
+	e.ts.OnChange = func([]Change) error { t.Error("changed despite a wrong password"); return nil }
+	e.packet(e.cfg.SecureInbound, "2:5083/85.2", "pt2", ffixRequest("pt2", "+NODEDIFF"))
+	e.run()
+	msgs, _ := e.outbound(addr("2:5083/85.2"))
+	if len(msgs) != 1 || string(msgs[0].msg.Subject) != "Filefix reply: security violation" {
+		t.Fatalf("replies %d", len(msgs))
+	}
+	e.ts.OnChange = nil
+	e.packet(e.cfg.SecureInbound, "2:5083/85.2", "pt2", ffixRequest("FFIX2", "+NODEDIFF"))
+	e.run()
+	if !e.ts.cfg.fileArea("NODEDIFF").subscribed(addr("2:5083/85.2")) {
+		t.Error("the filefix password was not accepted")
 	}
 }

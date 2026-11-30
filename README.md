@@ -25,7 +25,7 @@ on a busy node. Keep backups of your hpt setup while you try it.
   CRC, loops), stores the files with their descriptions in `files.bbs`,
   replaces older files, sends new ones on to subscribed links, and supports
   passthrough file areas and creating file areas from incoming files.
-  There is no FileFix robot yet.
+- A FileFix robot with htick's commands, including `%RESEND`.
 - Purges old messages using each area's age and size limits.
 - Runs safely alongside other runs: a second motoss waits for the first one
   to finish.
@@ -102,7 +102,7 @@ steps after it to run them in order in a single run:
 
 | Step    | What it does |
 |---------|--------------|
-| `toss`  | Toss the inbound: store, forward and route mail, answer areafix. |
+| `toss`  | Toss the inbound: store, forward and route mail, answer areafix and filefix. |
 | `tic`   | Process file echoes: check incoming TICs, store the files and send them on. |
 | `scan`  | Send messages written on this system, including areafix replies. |
 | `pack`  | Move packets waiting in the temporary outbound into the outbound. |
@@ -129,14 +129,19 @@ if `log_file` is set, to that file as well.
 File areas are set up under `file_areas` in the configuration, with
 `paths.file_base` as their home; [motoss.example.yaml](motoss.example.yaml)
 explains the options. `import-hpt` converts htick's `FileArea`,
-`FileAreaBaseDir`, `PassFileAreaDir` and each link's `ticpwd`,
-`fileEchoFlavour` and `fileFixAutoCreate`.
+`FileAreaBaseDir`, `PassFileAreaDir`, the filefix robot block and each
+link's `ticpwd`, `filefixpwd`, `fileEchoFlavour` and `fileFixAutoCreate`.
 
 The `tic` step only accepts a TIC from a link subscribed to its area, with
 that link's TIC password and a file of the right size and CRC. Rejected
 TICs are renamed `.bad` or `.sec`, as rejected packets are, and their
 files stay in the inbound. A TIC that comes before its file waits for it
 for up to two days.
+
+Links subscribe to file areas by netmail to FileFix, with their
+`filefix_password` as the subject: `+AREA`, `-AREA`, `%LIST`, `%QUERY`,
+`%UNLINKED`, `%HELP`, and `%RESEND FILE AREA` to get a file again. The
+`toss` step answers them, as it answers areafix.
 
 Files for links are queued like mail: a link that is in a session with the
 mailer gets its files at the next run. Each link gets its own TIC, which

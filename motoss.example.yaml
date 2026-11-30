@@ -19,6 +19,7 @@
 # the first run in that order in the same run:
 #
 #     toss   toss the inbound: store, forward and route mail, answer areafix
+#            and filefix
 #     tic    process file echoes: check incoming TICs, store the files and
 #            send them on to links (see file_areas)
 #     scan   export messages written locally (editors, areafix replies)
@@ -34,9 +35,10 @@
 # FTN addresses are written zone:net/node or zone:net/node.point
 # ("2:5083/85", "2:5083/85.1"). Area tags are case-insensitive.
 #
-# motoss rewrites this file itself in two cases, keeping your comments:
-# when a link subscribes or unsubscribes through areafix, and when an area
-# is created from incoming echomail (see links: autocreate).
+# motoss rewrites this file itself, keeping your comments: when a link
+# subscribes or unsubscribes through areafix or filefix, and when an area
+# is created from incoming echomail or a file area from an incoming file
+# (see links: autocreate, file_autocreate).
 #
 # The file contains passwords: keep it readable by its owner only
 # (chmod 600 motoss.yaml).
@@ -230,6 +232,9 @@ links:
     # Optional. The password of TIC files to and from this link (file
     # echoes). Default: the password above.
     tic_password: ticpw
+    # Optional. The subject filefix requests from this link must carry.
+    # Default: the password above.
+    filefix_password: ffixpw
     autocreate: true
     file_autocreate: true
     autocreate_area:
@@ -401,4 +406,24 @@ areafix:
   help_file: /home/ftn/.config/areafix.hlp
   # Also store requests in the netmail area (hpt: killrequests no).
   # Default: false.
+  keep_requests: false
+
+# -----------------------------------------------------------------------------
+# Filefix (optional)
+# -----------------------------------------------------------------------------
+# The robot for file areas (see file_areas), as areafix is for echo areas.
+# The subject is the link's filefix_password; the commands are +AREA,
+# -AREA, %LIST, %QUERY, %UNLINKED, %HELP, and %RESEND FILE AREA, which
+# sends a file of a file area again. Changes are saved in this file. The
+# keys are those of areafix.
+filefix:
+  # Default: FileFix, FileMgr, AllFix.
+  names:
+    - FileFix
+    - FileMgr
+    - AllFix
+  # Default: Filefix robot.
+  from_name: Filefix robot
+  # Default: a built-in text.
+  help_file: /home/ftn/.config/filefix.hlp
   keep_requests: false

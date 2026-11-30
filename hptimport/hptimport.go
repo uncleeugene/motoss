@@ -90,6 +90,8 @@ type importer struct {
 	robot    string // the robot block being read ("default", "areafix", ...)
 	afix     config.Areafix
 	afixSet  bool
+	ffix     config.Areafix
+	ffixSet  bool
 }
 
 type linkState struct {
@@ -297,20 +299,27 @@ func (im *importer) line(t []string) error {
 		im.inBlock, im.cur = false, nil
 		im.robot = strings.ToLower(arg)
 	case "fromname", "helpfile", "killrequests", "robotorigin", "reportsattr", "robotsarea":
-		if im.robot != "default" && im.robot != "areafix" {
+		// fidoconfig's "robot default" block applies to both robots.
+		var robots []*config.Areafix
+		if im.robot == "default" || im.robot == "areafix" {
+			robots, im.afixSet = append(robots, &im.afix), true
+		}
+		if im.robot == "default" || im.robot == "filefix" {
+			robots, im.ffixSet = append(robots, &im.ffix), true
+		}
+		if len(robots) == 0 || (kw != "fromname" && kw != "helpfile" && kw != "killrequests") {
 			im.ignored[kw]++
 			return nil
 		}
-		im.afixSet = true
-		switch kw {
-		case "fromname":
-			im.afix.FromName = rest(t)
-		case "helpfile":
-			im.afix.HelpFile = arg
-		case "killrequests":
-			im.afix.KeepRequests = !onOff(arg)
-		default:
-			im.ignored[kw]++
+		for _, r := range robots {
+			switch kw {
+			case "fromname":
+				r.FromName = rest(t)
+			case "helpfile":
+				r.HelpFile = arg
+			case "killrequests":
+				r.KeepRequests = !onOff(arg)
+			}
 		}
 	case "link":
 		im.inBlock, im.robot = false, ""
@@ -379,6 +388,10 @@ func (im *importer) linkLine(kw string, t []string) (bool, error) {
 		if !im.inBlock {
 			im.cur.cfg.TicPassword = arg
 		}
+	case "filefixpwd":
+		if !im.inBlock {
+			im.cur.cfg.FilefixPassword = arg
+		}
 	case "fileechoflavour", "fileechoflavor":
 		s.FileFlavor = strings.ToLower(arg)
 	case "filefixautocreate":
@@ -407,7 +420,7 @@ func (im *importer) linkLine(kw string, t []string) (bool, error) {
 		if !strings.EqualFold(arg, "zip") {
 			im.note("a link uses packer %q; motoss packs ZIP bundles only", arg)
 		}
-	case "filefixpwd", "filefixautocreatefile", "areafixautocreatefile", "forwardrequests",
+	case "filefixautocreatefile", "areafixautocreatefile", "forwardrequests",
 		"forwardpkts", "forwardareapriority", "export", "import", "mandatory", "level", "denyfwdfile":
 		im.ignored[kw]++
 	default:
@@ -595,6 +608,10 @@ func (im *importer) finish() {
 		a := im.afix
 		c.Areafix = &a
 	}
+	if im.ffixSet {
+		f := im.ffix
+		c.Filefix = &f
+	}
 	main := ""
 	if len(c.System.Addresses) > 0 {
 		main = c.System.Addresses[0]
@@ -602,14 +619,20 @@ func (im *importer) finish() {
 	for _, l := range im.links {
 		lc := l.cfg
 		if l.pktpwd != "" {
-			// htick checks TICs against the link's password, not pktpwd.
-			if lc.TicPassword == "" && lc.Password != l.pktpwd {
-				lc.TicPassword = lc.Password
+			// pktpwd is only for packets: fidoconfig gives the link's
+			// password to areafix, filefix and TICs. motoss's default for
+			// them is the packet password, so a different one is kept.
+			for _, p := range []*string{&lc.AreafixPassword, &lc.FilefixPassword, &lc.TicPassword} {
+				if *p == "" && lc.Password != l.pktpwd {
+					*p = lc.Password
+				}
 			}
 			lc.Password = l.pktpwd
 		}
-		if lc.TicPassword == lc.Password {
-			lc.TicPassword = "" // the default
+		for _, p := range []*string{&lc.AreafixPassword, &lc.FilefixPassword, &lc.TicPassword} {
+			if *p == lc.Password {
+				*p = "" // the default
+			}
 		}
 		if lc.Address == "" {
 			im.note("link %q has no aka; skipped", lc.Name)
@@ -676,7 +699,7 @@ func (im *importer) finish() {
 	}
 	sort.Strings(ign)
 	if len(ign) > 0 {
-		im.note("not converted (filefix, announcements and other features motoss does not have yet): %s", strings.Join(ign, ", "))
+		im.note("not converted (announcements, the nodelist and other features motoss does not have yet): %s", strings.Join(ign, ", "))
 	}
 	im.res.Config = c
 }

@@ -1,7 +1,7 @@
-// Package areafix processes areafix requests the way hpt does: netmail to
-// a robot name whose subject is the link's password, with one command per
-// line. It decides what changes and what to reply; applying the changes
-// and sending the replies is the caller's work.
+// Package areafix processes areafix and filefix requests the way hpt and
+// htick do: netmail to a robot name whose subject is the link's password,
+// with one command per line. It decides what changes and what to reply;
+// applying the changes and sending the replies is the caller's work.
 package areafix
 
 import (
@@ -20,8 +20,11 @@ type Area struct {
 	Linked      bool
 }
 
-// Request is an areafix request from a link.
+// Request is an areafix or filefix request from a link.
 type Request struct {
+	// Robot names the robot in replies: "Areafix" (the default) or
+	// "Filefix".
+	Robot string
 	// Lines are the message body lines, kludges removed.
 	Lines []string
 	// Groups the link may access; empty means all.
@@ -37,6 +40,17 @@ type Request struct {
 	// many it sent, or ok=false if the area cannot be rescanned. Nil means
 	// rescan is not supported.
 	Rescan func(tag string, count, days int) (sent int, ok bool)
+	// Resend sends a file of a file area to the link again (htick
+	// %RESEND) and returns the status for the reply. Nil means resend is
+	// not supported.
+	Resend func(file, tag string) (status string)
+}
+
+func (r Request) robot() string {
+	if r.Robot == "" {
+		return "Areafix"
+	}
+	return r.Robot
 }
 
 // Change is a subscription change to apply.
@@ -57,10 +71,11 @@ type Result struct {
 	Replies []Reply
 }
 
-// SecurityViolation is the reply to a request with a wrong password (or
-// from a system that is not a link), as hpt sends it.
-func SecurityViolation(reason string) Reply {
-	return Reply{Subject: "Areafix reply: security violation", Text: " \r " + reason + "\r"}
+// SecurityViolation is the reply of a robot ("Areafix", "Filefix") to a
+// request with a wrong password (or from a system that is not a link), as
+// hpt sends it.
+func SecurityViolation(robot, reason string) Reply {
+	return Reply{Subject: robot + " reply: security violation", Text: " \r " + reason + "\r"}
 }
 
 // line formats a result line as hpt does: " TAG ....  status".
@@ -114,6 +129,8 @@ func Process(req Request) Result {
 			}
 			count, days := rescanAmount(f[1:])
 			changes = append(changes, rescan(areas, req, f[0], count, days)...)
+		case len(cmd) >= 7 && strings.EqualFold(cmd[:7], "%resend"):
+			changes = append(changes, resend(areas, req, strings.Fields(cmd[7:]))...)
 		case strings.HasPrefix(cmd, "%"):
 			if r, ok := percent(cmd, areas, req); ok {
 				res.Replies = append(res.Replies, r)
@@ -140,7 +157,7 @@ func Process(req Request) Result {
 done:
 	if len(changes) > 0 {
 		text := "Following is the summary from " + req.System + " about your request:\r\r" + strings.Join(changes, "\r") + "\r"
-		res.Replies = append([]Reply{{Subject: "Areafix reply: node change request", Text: text}}, res.Replies...)
+		res.Replies = append([]Reply{{Subject: req.robot() + " reply: node change request", Text: text}}, res.Replies...)
 	}
 	return res
 }
@@ -161,6 +178,32 @@ func rescanAmount(args []string) (count, days int) {
 		return 0, n
 	}
 	return n, 0
+}
+
+// resend handles "%RESEND <file> <area>": the area must be one the link
+// is subscribed to.
+func resend(areas []Area, req Request, args []string) []string {
+	if len(args) != 2 {
+		return []string{line("%RESEND "+strings.Join(args, " "), "error line")}
+	}
+	file, tag := args[0], args[1]
+	what := file + " " + strings.ToUpper(tag)
+	if req.Resend == nil {
+		return []string{line(what, "resend is not supported")}
+	}
+	for _, a := range areas {
+		if !strings.EqualFold(a.Tag, tag) {
+			continue
+		}
+		if !accessible(a, req.Groups) {
+			return []string{line(what, "no access")}
+		}
+		if !a.Linked {
+			return []string{line(what, "is not linked for resend")}
+		}
+		return []string{line(what, req.Resend(file, a.Tag))}
+	}
+	return []string{line(strings.ToUpper(tag), "not found")}
 }
 
 // rescan resends the linked areas matching tag.
@@ -248,24 +291,28 @@ func edit(res *Result, areas []Area, groups []string, tag string, subscribe bool
 
 func percent(cmd string, areas []Area, req Request) (Reply, bool) {
 	word := strings.ToLower(strings.Fields(cmd[1:] + " ")[0])
+	robot := req.robot()
 	switch word {
 	case "list", "all":
-		return Reply{"Areafix reply: list request", listing("Available areas for "+req.Link, areas, req.Groups, func(Area) bool { return true })}, true
+		return Reply{robot + " reply: list request", listing("Available areas for "+req.Link, areas, req.Groups, func(Area) bool { return true })}, true
 	case "query", "linked":
-		return Reply{"Areafix reply: linked request", listing(req.Link+" is linked to", areas, req.Groups, func(a Area) bool { return a.Linked })}, true
+		return Reply{robot + " reply: linked request", listing(req.Link+" is linked to", areas, req.Groups, func(a Area) bool { return a.Linked })}, true
 	case "unlinked":
-		return Reply{"Areafix reply: unlinked request", listing(req.Link+" is not linked to", areas, req.Groups, func(a Area) bool { return !a.Linked })}, true
+		return Reply{robot + " reply: unlinked request", listing(req.Link+" is not linked to", areas, req.Groups, func(a Area) bool { return !a.Linked })}, true
 	case "help":
 		help := req.Help
 		if help == "" {
 			help = defaultHelp
+			if strings.EqualFold(robot, "Filefix") {
+				help = filefixHelp
+			}
 		}
-		return Reply{"Areafix reply: help request", strings.ReplaceAll(strings.ReplaceAll(help, "\r\n", "\r"), "\n", "\r")}, true
+		return Reply{robot + " reply: help request", strings.ReplaceAll(strings.ReplaceAll(help, "\r\n", "\r"), "\n", "\r")}, true
 	case "avail":
-		return Reply{"Areafix reply: available areas", " \r Requests are not forwarded to uplinks: use %LIST for the areas here.\r"}, true
+		return Reply{robot + " reply: available areas", " \r Requests are not forwarded to uplinks: use %LIST for the areas here.\r"}, true
 	case "pause", "resume", "info", "packer", "compress", "rsb", "rules", "pktsize", "arcmailsize",
 		"areafixpwd", "filefixpwd", "pktpwd", "ticpwd", "from":
-		return Reply{"Areafix reply: " + word + " request", " \r %" + strings.ToUpper(word) + " is not supported here. Please ask the sysop.\r"}, true
+		return Reply{robot + " reply: " + word + " request", " \r %" + strings.ToUpper(word) + " is not supported here. Please ask the sysop.\r"}, true
 	}
 	return Reply{}, false
 }
@@ -299,6 +346,19 @@ const defaultHelp = `Areafix commands (one per line, the subject is your areafix
  %UNLINKED       list the areas you are not linked to
  %RESCAN AREA [n|nD]  send the newest n messages (or those of the last
                  n days, or all) of AREA again; also +AREA /R=n
+ %HELP           this text
+
+Everything after a tearline (---) is ignored.
+`
+
+const filefixHelp = `Filefix commands (one per line, the subject is your filefix password):
+
+ +AREA or AREA   subscribe to file area AREA (wildcards * and ? allowed)
+ -AREA           unsubscribe from AREA (wildcards allowed)
+ %LIST           list the file areas available to you
+ %QUERY          list the file areas you are linked to (also %LINKED)
+ %UNLINKED       list the file areas you are not linked to
+ %RESEND FILE AREA  send FILE of file area AREA again
  %HELP           this text
 
 Everything after a tearline (---) is ignored.
