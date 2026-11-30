@@ -16,7 +16,7 @@ import (
 )
 
 // Version of motoss.
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 func main() {
 	if err := newApp().Run(os.Args); err != nil {
