@@ -53,6 +53,14 @@ var steps = []step{
 		},
 	},
 	{
+		name:  "nodelist",
+		usage: "bring the nodelists up to date from received full lists and NODEDIFFs, and index them",
+		run:   func(t *toss.Tosser, st *toss.Stats) error { return t.UpdateNodelists(st) },
+		report: func(l *log.Logger, st *toss.Stats, took time.Duration) {
+			l.Printf("nodelist: %d lists updated (%s)", st.NodelistsUpdated, took)
+		},
+	},
+	{
 		name:  "announce",
 		usage: "post the new files of file echoes to file_announce.area (the next scan sends the post)",
 		run:   func(t *toss.Tosser, st *toss.Stats) error { return t.Announce(st) },
@@ -159,6 +167,7 @@ func runSteps(path string, names []string, wait time.Duration, out io.Writer) er
 	if err != nil {
 		return err
 	}
+	defer t.Close()
 	t.Log = logger
 	// Areafix subscriptions and areas created from echomail are saved in
 	// the configuration file, keeping its comments.

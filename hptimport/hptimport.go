@@ -72,28 +72,29 @@ func baseOf(t []string) Base {
 }
 
 type importer struct {
-	opts     Options
-	res      *Result
-	cfg      *config.Config
-	ignored  map[string]int
-	baseDir  string
-	defaults *config.LinkSettings
-	cur      *linkState
-	links    []*linkState
-	areas    []config.AreaConfig
-	files    []config.FileAreaConfig
-	fileBase string
-	inBlock  bool
-	msgbase  string
-	logdir   string
-	visiting map[string]bool
-	robot    string // the robot block being read ("default", "areafix", ...)
-	afix     config.Areafix
-	afixSet  bool
-	ffix     config.Areafix
-	ffixSet  bool
-	ann      *config.FileAnnounce
-	annMore  bool // a second announcement group, not converted
+	opts      Options
+	res       *Result
+	cfg       *config.Config
+	ignored   map[string]int
+	baseDir   string
+	defaults  *config.LinkSettings
+	cur       *linkState
+	links     []*linkState
+	areas     []config.AreaConfig
+	files     []config.FileAreaConfig
+	fileBase  string
+	inBlock   bool
+	msgbase   string
+	logdir    string
+	visiting  map[string]bool
+	robot     string // the robot block being read ("default", "areafix", ...)
+	afix      config.Areafix
+	afixSet   bool
+	ffix      config.Areafix
+	ffixSet   bool
+	ann       *config.FileAnnounce
+	hubRoutes bool // a route goes via hub
+	annMore   bool // a second announcement group, not converted
 }
 
 type linkState struct {
@@ -228,7 +229,37 @@ func (im *importer) line(t []string) error {
 		}
 	}
 	switch kw {
-	case "version", "defaultzone", "echotosslog", "importlog", "dupehistorydir":
+	case "defaultzone":
+		// In a nodelist block: the zone of a list without a Zone line.
+		if n := im.curNodelist(); n != nil {
+			z, err := strconv.ParseUint(arg, 10, 16)
+			if err != nil {
+				im.note("nodelist %s: defaultzone %q is not a number", n.Name, arg)
+			} else {
+				n.Zone = uint16(z)
+			}
+		}
+	case "nodelistdir":
+		im.cfg.Paths.NodelistDir = arg
+	case "nodelist":
+		im.cfg.Nodelists = append(im.cfg.Nodelists, config.NodelistConfig{Name: arg})
+	case "fullupdate", "diffupdate", "nodelistformat":
+		n := im.curNodelist()
+		if n == nil {
+			im.note("%s outside a nodelist block; ignored", t[0])
+			return nil
+		}
+		switch kw {
+		case "fullupdate":
+			n.FullUpdate = arg
+		case "diffupdate":
+			n.DiffUpdate = arg
+		default:
+			if f := strings.ToLower(arg); f == "points24" {
+				im.note("nodelist %s is in the Points24 format, which motoss does not read", n.Name)
+			}
+		}
+	case "version", "echotosslog", "importlog", "dupehistorydir":
 		// Not needed: motoss keeps duplicate history in the message base.
 	case "name":
 		im.cfg.System.Name = rest(t)
@@ -615,16 +646,47 @@ func (im *importer) route(t []string) error {
 		return nil
 	}
 	if _, err := ftn.ParseAddr(via); err != nil {
-		im.note("route via %q (host, boss, noroute, ...) is not supported; route skipped", via)
-		return nil
+		switch v := strings.ToLower(via); v {
+		case "host", "hub", "boss", "noroute":
+			via = v
+			if v == "hub" {
+				im.hubRoutes = true
+			}
+		default:
+			im.note("route via %q is not supported; route skipped", via)
+			return nil
+		}
 	}
 	im.cfg.Routes = append(im.cfg.Routes, config.RouteConfig{Flavor: strings.ToLower(t[1]), Via: via, To: t[3:]})
 	return nil
 }
 
+// curNodelist is the nodelist block being read, if any.
+func (im *importer) curNodelist() *config.NodelistConfig {
+	if len(im.cfg.Nodelists) == 0 {
+		return nil
+	}
+	return &im.cfg.Nodelists[len(im.cfg.Nodelists)-1]
+}
+
 // finish builds links, areas and defaults, and lists what was ignored.
 func (im *importer) finish() {
 	c := im.cfg
+	var lists []config.NodelistConfig
+	for _, n := range c.Nodelists {
+		if n.FullUpdate == "" && n.DiffUpdate == "" {
+			im.note("nodelist %s has no fullupdate or diffupdate: nothing keeps it current; not converted", n.Name)
+			continue
+		}
+		lists = append(lists, n)
+	}
+	c.Nodelists = lists
+	if len(c.Nodelists) > 0 && c.Paths.NodelistDir == "" {
+		im.note("nodelists need paths.nodelist_dir (hpt: nodelistdir); set it")
+	}
+	if im.hubRoutes && len(c.Nodelists) == 0 {
+		im.note("routes via hub need a nodelist; add one under nodelists")
+	}
 	if im.msgbase != "" {
 		c.Paths.MessageBase = filepath.Join(filepath.Dir(filepath.Clean(im.msgbase)), "msgbase.sqlite")
 		im.note("message base: %s (move the mail of hpt's Squish areas into it with motoss import-squish)", c.Paths.MessageBase)
@@ -757,7 +819,7 @@ func (im *importer) finish() {
 	}
 	sort.Strings(ign)
 	if len(ign) > 0 {
-		im.note("not converted (the nodelist and other features motoss does not have yet): %s", strings.Join(ign, ", "))
+		im.note("not converted (features motoss does not have, or does not need): %s", strings.Join(ign, ", "))
 	}
 	im.res.Config = c
 }

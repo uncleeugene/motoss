@@ -17,7 +17,8 @@ on a busy node. Keep backups of your hpt setup while you try it.
   messages without one), SEEN-BY and PATH handling, zone gating, passthrough
   areas, and areas created automatically from incoming mail.
 - Netmail: routing, crash and hold flavours, and carbon copies to a local
-  area.
+  area. Routes can go via a link, or via the destination's host, hub or
+  boss, as hpt's can.
 - An areafix robot with hpt's commands, including `%RESCAN`. Subscription
   changes are written back to the configuration file without losing its
   comments.
@@ -28,6 +29,9 @@ on a busy node. Keep backups of your hpt setup while you try it.
 - A FileFix robot with htick's commands, including `%RESEND`,
   `motoss hatch` to send files of your own, announcements of new files,
   and purging of old ones.
+- Nodelists, as Husky's nltools: full lists and NODEDIFFs taken from file
+  echoes, checked and applied, and indexed in SQLite for routing and for
+  looking up nodes (`motoss node`).
 - Purges old messages using each area's age and size limits.
 - Runs safely alongside other runs: a second motoss waits for the first one
   to finish.
@@ -106,6 +110,7 @@ steps after it to run them in order in a single run:
 |---------|--------------|
 | `toss`  | Toss the inbound: store, forward and route mail, answer areafix and filefix. |
 | `tic`   | Process file echoes: check incoming TICs, store the files and send them on. |
+| `nodelist` | Bring the nodelists up to date from received full lists and NODEDIFFs, and index them. |
 | `announce` | Post the new files of file echoes to the area in `file_announce`. |
 | `scan`  | Send messages written on this system, including areafix replies. |
 | `pack`  | Move packets waiting in the temporary outbound into the outbound. |
@@ -115,7 +120,7 @@ Every run ends by packing the outbound. Typical calls:
 
 ```
 motoss -c motoss.yaml toss scan    # after a mailer session
-motoss -c motoss.yaml toss tic announce scan  # the same, with file echoes
+motoss -c motoss.yaml toss tic nodelist announce scan  # the same, with file echoes and nodelists
 motoss -c motoss.yaml scan         # after writing mail in an editor
 motoss -c motoss.yaml purge        # once a day, from cron
 ```
@@ -169,6 +174,29 @@ Files for links are queued like mail: a link that is in a session with the
 mailer gets its files at the next run. Each link gets its own TIC, which
 the mailer deletes once it is sent. Files of stored areas are sent from
 the area; files of passthrough areas are deleted after sending.
+
+## Nodelists
+
+Nodelists and pointlists are listed under `nodelists` in the
+configuration, each with the directory (or path prefix) where its full
+lists arrive, its NODEDIFFs, or both; `import-hpt` converts fidoconfig's
+`NodelistDir` and `Nodelist` blocks. The `nodelist` step takes a full list
+newer than the one in `paths.nodelist_dir`, applies the NODEDIFFs that
+follow it, checks the CRC of every result, and rebuilds the index,
+`nodelist.sqlite`. Lists may be plain files or ZIP archives; other
+archives have to be unpacked first. Pointlists in the Boss format are read
+as well.
+
+The index is described in [docs/nodelist-spec.md](docs/nodelist-spec.md),
+so editors can use it too. To look something up:
+
+```
+motoss -c motoss.yaml node 2:5020/1042
+motoss -c motoss.yaml node erokhin
+```
+
+Routes may go `via: hub` (the destination's hub in the nodelist), `host`,
+`boss` or `noroute`, besides a link's address.
 
 ## Posting messages and statistics
 

@@ -39,6 +39,8 @@ type Config struct {
 	FileAreas []FileAreaConfig `yaml:"file_areas,omitempty"`
 	// FileAnnounce posts the new files of file areas to an area.
 	FileAnnounce *FileAnnounce `yaml:"file_announce,omitempty"`
+	// Nodelists are kept up to date in paths.nodelist_dir.
+	Nodelists []NodelistConfig `yaml:"nodelists,omitempty"`
 }
 
 // Areafix configures the areafix or the filefix robot.
@@ -70,6 +72,8 @@ type Paths struct {
 	// FileBase/passthrough).
 	FileBase    string `yaml:"file_base,omitempty"`
 	PassFileDir string `yaml:"pass_file_dir,omitempty"`
+	// NodelistDir keeps the current nodelists and their index.
+	NodelistDir string `yaml:"nodelist_dir,omitempty"`
 }
 
 type SpecialAreas struct {
@@ -179,9 +183,19 @@ type FileAreaConfig struct {
 }
 
 type RouteConfig struct {
-	Flavor string   `yaml:"flavor"`
-	Via    string   `yaml:"via"`
-	To     []string `yaml:"to"`
+	Flavor string `yaml:"flavor"`
+	// Via is a link's address, or host, hub, boss or noroute.
+	Via string   `yaml:"via"`
+	To  []string `yaml:"to"`
+}
+
+// NodelistConfig is a nodelist or pointlist to keep up to date.
+type NodelistConfig struct {
+	Name       string `yaml:"name"`
+	FullUpdate string `yaml:"full_update,omitempty"`
+	DiffUpdate string `yaml:"diff_update,omitempty"`
+	Zone       uint16 `yaml:"zone,omitempty"`
+	Charset    string `yaml:"charset,omitempty"`
 }
 
 // Load reads and validates a configuration file.
@@ -397,16 +411,50 @@ func (c *Config) Toss() (toss.Config, error) {
 		tc.FileAnnounce = tfa
 	}
 
+	tc.NodelistDir = c.Paths.NodelistDir
+	names := map[string]bool{}
+	for i, n := range c.Nodelists {
+		what := fmt.Sprintf("nodelists[%d] (%s)", i, n.Name)
+		switch {
+		case n.Name == "" || strings.ContainsAny(n.Name, `/\.`):
+			fail("%s: name must be a file name without extension, like NODELIST", what)
+		case names[strings.ToUpper(n.Name)]:
+			fail("%s: the name is used twice", what)
+		case n.FullUpdate == "" && n.DiffUpdate == "":
+			fail("%s: give full_update, diff_update or both", what)
+		case c.Paths.NodelistDir == "":
+			fail("%s: paths.nodelist_dir is not set", what)
+		}
+		if n.Charset != "" {
+			if enc := toss.KnownCharset(n.Charset); !enc {
+				fail("%s: charset %s is not known", what, n.Charset)
+			}
+		}
+		names[strings.ToUpper(n.Name)] = true
+		tc.Nodelists = append(tc.Nodelists, toss.Nodelist{Name: n.Name, FullUpdate: n.FullUpdate, DiffUpdate: n.DiffUpdate, Zone: n.Zone, Charset: n.Charset})
+	}
+
 	for i, r := range c.Routes {
 		what := fmt.Sprintf("routes[%d]", i)
-		via := parse(what+".via", r.Via)
-		if !seen[via.String()] {
-			fail("%s: via %s is not a link", what, r.Via)
+		tr := toss.Route{Flavor: flavor(what+".flavor", r.Flavor), Patterns: r.To}
+		switch v := strings.ToLower(r.Via); v {
+		case toss.ViaHost, toss.ViaBoss, toss.ViaNoRoute:
+			tr.Target = v
+		case toss.ViaHub:
+			tr.Target = v
+			if len(c.Nodelists) == 0 {
+				fail("%s: via hub needs a nodelist (nodelists)", what)
+			}
+		default:
+			tr.Via = parse(what+".via", r.Via)
+			if !seen[tr.Via.String()] {
+				fail("%s: via %s is not a link (or host, hub, boss, noroute)", what, r.Via)
+			}
 		}
 		if len(r.To) == 0 {
 			fail("%s: no destinations (to)", what)
 		}
-		tc.Routes = append(tc.Routes, toss.Route{Flavor: flavor(what+".flavor", r.Flavor), Via: via, Patterns: r.To})
+		tc.Routes = append(tc.Routes, tr)
 	}
 	return tc, errors.Join(errs...)
 }

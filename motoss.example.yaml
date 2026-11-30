@@ -22,6 +22,7 @@
 #            and filefix
 #     tic    process file echoes: check incoming TICs, store the files and
 #            send them on to links (see file_areas)
+#     nodelist  bring the nodelists up to date (see nodelists)
 #     announce  post the new files of file echoes (see file_announce)
 #     scan   export messages written locally (editors, areafix replies)
 #     pack   move packets waiting in temp_outbound into the outbound
@@ -103,6 +104,9 @@ paths:
   # link, until the mailer has sent them (hpt: PassFileAreaDir).
   # Default: file_base/passthrough.
   pass_file_dir: /home/ftn/.data/files/passthrough
+  # Needed for nodelists (see nodelists): the current copy of each, and
+  # their index, nodelist.sqlite, which routing and editors use.
+  nodelist_dir: /home/ftn/.data/nodelist
 
 # -----------------------------------------------------------------------------
 # Special areas
@@ -402,6 +406,31 @@ file_announce:
   spool: /home/ftn/.data/mail/file-announce.jsonl
 
 # -----------------------------------------------------------------------------
+# Nodelists (optional)
+# -----------------------------------------------------------------------------
+# Nodelists and pointlists kept up to date in paths.nodelist_dir (hpt:
+# nltools' nodelist blocks). The nodelist step takes a full list newer
+# than the current one when it arrives, then applies the NODEDIFFs that
+# fit, checking every result's CRC, and indexes the lists for routing
+# (via: hub) and for "motoss node". Lists come as plain files (NODELIST.331)
+# or in ZIP archives (NODELIST.Z31); other archives must be unpacked first.
+# Pointlists in the Boss format are understood too.
+nodelists:
+  - name: NODELIST
+    # Where full lists arrive: a directory (a file echo's) or a path and
+    # name prefix (/home/ftn/.data/files/nodelist/nodelist for
+    # nodelist.z31...). Optional if diff_update is given.
+    full_update: /home/ftn/.data/files/nodelist
+    # Where NODEDIFFs arrive, the same way. Optional.
+    diff_update: /home/ftn/.data/files/nodediff
+  - name: R50PNT
+    full_update: /home/ftn/.data/files/r50pnt
+    # Optional. The zone of a regional list that has no Zone line.
+    zone: 2
+    # Optional. The character set of names and places. Default: CP866.
+    charset: CP866
+
+# -----------------------------------------------------------------------------
 # Netmail routing (optional)
 # -----------------------------------------------------------------------------
 # Where netmail for other systems goes. The first route with a matching
@@ -409,12 +438,24 @@ file_announce:
 # characters and ? one. Netmail written here and marked crash or hold goes
 # straight to its destination instead. If no route matches and the
 # destination is a link, it goes straight to that link.
+#
+# "via" is a link's address, or one of hpt's route targets: host (the
+# host of the destination's net), hub (its hub in the nodelist, or its
+# host if the nodelist does not say; needs nodelists), boss (the node of a
+# point) or noroute (the destination itself). Systems that are not links
+# get the mail directly, without a password; when the target is this
+# system, the mail goes to the destination itself.
 routes:
   # Each point gets its own netmail, held until it calls.
   - flavor: hold
     via: 2:5083/85.1
     to:
       - 2:5083/85.1
+  # Netmail for net 5020 goes through each node's hub, at once.
+  - flavor: crash
+    via: hub
+    to:
+      - 2:5020/*
   # The points of 2:5083/1 are reached through it, directly.
   - flavor: direct
     via: 2:5083/1

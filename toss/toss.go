@@ -16,6 +16,7 @@ import (
 	"github.com/uncleeugene/motoss/ftn"
 	"github.com/uncleeugene/motoss/msgbase"
 	"github.com/uncleeugene/motoss/msgtext"
+	"github.com/uncleeugene/motoss/nodelist"
 	"github.com/uncleeugene/motoss/pkt"
 )
 
@@ -47,6 +48,8 @@ type Stats struct {
 	FilesForwarded int   `json:"files_forwarded,omitempty"`
 	Hatched        int   `json:"hatched,omitempty"`   // files sent from this system
 	Announced      int   `json:"announced,omitempty"` // new files announced
+	// NodelistsUpdated counts the nodelists that changed.
+	NodelistsUpdated int `json:"nodelists_updated,omitempty"`
 	// FileAreas counts per file area, by tag as configured.
 	FileAreas map[string]*FileAreaStats `json:"file_areas,omitempty"`
 	// Areas counts per echo area, by tag as configured.
@@ -112,7 +115,7 @@ func (st *Stats) link(addr ftn.Addr) *LinkStats {
 func (st *Stats) Empty() bool {
 	return st.Packets == 0 && st.Bundles == 0 && st.Echomail == 0 && st.Netmail == 0 && st.Bad == 0 &&
 		st.Forwarded == 0 && st.Routed == 0 && st.Exported == 0 && st.Purged == 0 && st.Areafix == 0 && st.Filefix == 0 &&
-		st.FilesPurged == 0 && st.Tics == 0 && st.FileDupes == 0 && st.FilesForwarded == 0 && st.Hatched == 0 && st.Announced == 0 &&
+		st.FilesPurged == 0 && st.Tics == 0 && st.FileDupes == 0 && st.FilesForwarded == 0 && st.Hatched == 0 && st.Announced == 0 && st.NodelistsUpdated == 0 &&
 		len(st.Areas) == 0 && len(st.Links) == 0 && len(st.FileAreas) == 0
 }
 
@@ -132,6 +135,7 @@ type Tosser struct {
 	OnChange func([]Change) error
 
 	areaIDs map[string]int64 // upper-case tag -> base area id
+	nl      *nodelist.Index  // opened on first use
 }
 
 // New prepares a tosser and makes sure the base has every configured area.
@@ -206,8 +210,8 @@ func (t *Tosser) baseArea(a *Area) msgbase.Area {
 }
 
 // Run does a full pass: expire old duplicate records, purge old messages,
-// toss the inbound, process file echoes, announce new files, export
-// local messages, and pack the outbound.
+// toss the inbound, process file echoes, update the nodelists, announce
+// new files, export local messages, and pack the outbound.
 func (t *Tosser) Run() (*Stats, error) {
 	st := &Stats{}
 	if err := t.ExpireDupes(); err != nil {
@@ -220,6 +224,9 @@ func (t *Tosser) Run() (*Stats, error) {
 		return st, err
 	}
 	if err := t.TossTics(st); err != nil {
+		return st, err
+	}
+	if err := t.UpdateNodelists(st); err != nil {
 		return st, err
 	}
 	if err := t.Announce(st); err != nil {
@@ -722,7 +729,7 @@ func (t *Tosser) netmail(b msgbase.Base, m *pkt.Message, msg *msgbase.Message, l
 	if link == nil {
 		return t.toBad(b, msg, "", fmt.Sprintf("netmail for %s from %s, which is not a link: not relayed", dest, msg.FromLink), st)
 	}
-	via, flavor, err := t.cfg.route(dest)
+	via, flavor, err := t.route(dest)
 	if err != nil {
 		return t.toBad(b, msg, "", err.Error(), st)
 	}
@@ -770,7 +777,7 @@ func (t *Tosser) Export(st *Stats) error {
 				st.Warnings = append(st.Warnings, fmt.Sprintf("local netmail %d has no valid destination; not sent", m.ID))
 				continue
 			}
-			via, flavor, err := t.cfg.routeLocal(dest, m.Attr)
+			via, flavor, err := t.routeLocal(dest, m.Attr)
 			if err != nil {
 				st.Warnings = append(st.Warnings, fmt.Sprintf("local netmail %d: %v; not sent", m.ID, err))
 				continue

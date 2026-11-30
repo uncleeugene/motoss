@@ -77,6 +77,7 @@ func post(path string, p toss.Post, wait time.Duration, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	defer t.Close()
 	t.Log = r.log
 	_, err = t.Post(p)
 	return err

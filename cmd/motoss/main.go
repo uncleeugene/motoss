@@ -34,6 +34,7 @@ func newApp() *cli.App {
 		Commands: append(stepCommands(),
 			postCommand(),
 			hatchCommand(),
+			nodeCommand(),
 			importSquishCommand(),
 			&cli.Command{
 				Name:  "check",

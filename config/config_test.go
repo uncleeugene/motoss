@@ -130,7 +130,7 @@ file_areas:
 // link_defaults sections.
 func sampleWith(extra string) string {
 	s := sample
-	for _, sec := range []string{"paths:\n", "link_defaults:\n"} {
+	for _, sec := range []string{"paths:\n", "link_defaults:\n", "routes:\n"} {
 		i := strings.Index(extra, sec)
 		if i < 0 {
 			continue
@@ -191,6 +191,34 @@ func TestFileAnnounce(t *testing.T) {
 	for name, c := range map[string]struct{ yaml, want string }{
 		"no area":      {"file_announce:\n  subject: x\n", "file_announce.area is not set"},
 		"unknown area": {"file_announce:\n  area: NO.SUCH\n", "is not an area"},
+	} {
+		if _, err := Parse([]byte(sampleWith(c.yaml))); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+func TestNodelistsAndRouteTargets(t *testing.T) {
+	ok := "paths:\n  nodelist_dir: /ftn/nodelist\nnodelists:\n  - name: NODELIST\n    full_update: /ftn/files/nodelist\n" +
+		"routes:\n  - {flavor: crash, via: HUB, to: [\"2:5020/*\"]}\n  - {flavor: direct, via: boss, to: [\"2:*.*\"]}\n"
+	c, err := Parse([]byte(sampleWith(ok)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc, _ := c.Toss()
+	if tc.NodelistDir != "/ftn/nodelist" || len(tc.Nodelists) != 1 || tc.IndexPath() != "/ftn/nodelist/nodelist.sqlite" {
+		t.Errorf("nodelists %+v", tc.Nodelists)
+	}
+	if r := tc.Routes[0]; r.Target != toss.ViaHub || r.Flavor != bso.Crash || tc.Routes[1].Target != toss.ViaBoss {
+		t.Errorf("hub route %+v", r)
+	}
+	for name, c := range map[string]struct{ yaml, want string }{
+		"hub without nodelist": {"routes:\n  - {flavor: crash, via: hub, to: [\"*\"]}\n", "via hub needs a nodelist"},
+		"unknown target":       {"routes:\n  - {flavor: crash, via: hubb, to: [\"*\"]}\n", "or host, hub, boss, noroute"},
+		"no nodelist_dir":      {"nodelists:\n  - name: NODELIST\n    full_update: /x\n", "paths.nodelist_dir is not set"},
+		"no updates":           {"paths:\n  nodelist_dir: /n\nnodelists:\n  - name: NODELIST\n", "give full_update, diff_update or both"},
+		"name with extension":  {"paths:\n  nodelist_dir: /n\nnodelists:\n  - name: NODELIST.331\n    full_update: /x\n", "without extension"},
+		"bad charset":          {"paths:\n  nodelist_dir: /n\nnodelists:\n  - name: N\n    full_update: /x\n    charset: EBCDIC\n", "not known"},
 	} {
 		if _, err := Parse([]byte(sampleWith(c.yaml))); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)

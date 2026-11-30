@@ -109,14 +109,14 @@ EchoArea fido.intl /m/intl -sbkeep(229/0 5020/1042) -sbkeepall 2:5083/444
 	if len(c.EchoAreas) != 4 || c.EchoAreas[2].DupeCheck != "off" || c.EchoAreas[1].MaxMessages != 200 {
 		t.Errorf("areas %+v", c.EchoAreas)
 	}
-	if c.Paths.MessageBase != "/data/mail/msgbase.sqlite" || len(c.Routes) != 2 {
+	if c.Paths.MessageBase != "/data/mail/msgbase.sqlite" || len(c.Routes) != 3 || c.Routes[2].Via != "boss" {
 		t.Errorf("message base %q, routes %+v", c.Paths.MessageBase, c.Routes)
 	}
 	notes := strings.Join(res.Notes, "\n")
 	if !c.EchoAreas[1].Passthrough || c.EchoAreas[0].Passthrough {
 		t.Errorf("passthrough: %+v", c.EchoAreas[:2])
 	}
-	for _, want := range []string{"used " + filepath.Join(dir, "links.cfg"), "route via \"boss\"", "link option -r", "robotsarea", "fechoes.cfg not found"} {
+	for _, want := range []string{"used " + filepath.Join(dir, "links.cfg"), "link option -r", "robotsarea", "fechoes.cfg not found"} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("notes lack %q:\n%s", want, notes)
 		}
@@ -347,5 +347,62 @@ filefixpwd pt2
 	}
 	if pt2.FilefixPassword != "" {
 		t.Errorf("a filefix password equal to the default was kept: %q", pt2.FilefixPassword)
+	}
+}
+
+func TestImportNodelists(t *testing.T) {
+	dir := t.TempDir()
+	main := write(t, dir, "husky.cfg", `
+address 2:5083/85
+inbound /in/unprot
+protinbound /in
+tempinbound /in/temp
+outbound /out/outbound
+msgbasedir /data/mail/echomail
+netmailarea NETMAIL /data/netmail -b squish
+badarea BAD /data/bad -b squish
+nodelistdir /data/nodelist
+nodelist nodelist
+fullupdate /data/fechoes/nodelisz
+diffupdate /data/fechoes/nodediff/nodediff
+nodelist r50pnt
+fullupdate /data/fechoes/r50pnt
+defaultzone 2
+nodelist p24
+nodelistformat points24
+fullupdate /data/fechoes/p24
+nodelist nothing
+link Uplink
+aka 2:5083/444
+password up4
+route crash hub 2:5020/*
+route normal 2:5083/444 *
+`)
+	res, err := Import(main, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := res.Config
+	if _, err := c.Toss(); err != nil {
+		t.Fatalf("converted configuration is invalid: %v", err)
+	}
+	if c.Paths.NodelistDir != "/data/nodelist" || len(c.Nodelists) != 3 {
+		t.Fatalf("nodelist dir %q, lists %+v", c.Paths.NodelistDir, c.Nodelists)
+	}
+	nl, pnt := c.Nodelists[0], c.Nodelists[1]
+	if nl.Name != "nodelist" || nl.FullUpdate != "/data/fechoes/nodelisz" || nl.DiffUpdate != "/data/fechoes/nodediff/nodediff" || nl.Zone != 0 {
+		t.Errorf("nodelist: %+v", nl)
+	}
+	if pnt.Name != "r50pnt" || pnt.FullUpdate != "/data/fechoes/r50pnt" || pnt.Zone != 2 {
+		t.Errorf("r50pnt: %+v", pnt)
+	}
+	if len(c.Routes) != 2 || c.Routes[0].Via != "hub" {
+		t.Errorf("routes %+v", c.Routes)
+	}
+	notes := strings.Join(res.Notes, "\n")
+	for _, want := range []string{"p24 is in the Points24 format", "nodelist nothing has no fullupdate"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("notes lack %q:\n%s", want, notes)
+		}
 	}
 }

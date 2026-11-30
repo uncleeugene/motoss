@@ -51,6 +51,7 @@ func hatch(path string, h toss.Hatch, charsetSet bool, wait time.Duration, out i
 	if err != nil {
 		return err
 	}
+	defer t.Close()
 	t.Log = r.log
 	st := &toss.Stats{}
 	start := time.Now()
