@@ -130,9 +130,11 @@ So that a node configuration needs little beyond the shared facts:
 - moread's `nodelist_index` is `<paths.nodelist_dir>/nodelist.sqlite`.
 - moread's `flags.poke` is `<paths.flags>/moread.poke` unless set;
   momail, unless its `semaphores` say otherwise, watches that file with
-  `toss: true` when a tosser is configured.
+  `run: toss` when a tosser is configured.
 - momail's `tosser.command` defaults to motoss with this same file:
-  `motoss toss --json -c <this file> scan`.
+  `motoss toss --json -c <this file> scan`. The tosser is momail's job
+  named `toss`: `mailer.jobs.toss` without a command gets the same
+  default.
 - moread's `mailer.url` defaults to `http://127.0.0.1:<mailer.api_port>`
   and its token to `mailer.api_token`. In Docker the reader usually needs
   `reader.mailer.url` set to the mailer's service name.

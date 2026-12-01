@@ -109,18 +109,23 @@ mailer:
   # (where it unpacks bundles): keep the two apart.
   temp_inbound: /home/ftn/inbound/partial
   # momail runs the tosser: after sessions that brought files, when moread
-  # asks, and when a task says toss: true.
+  # asks, and when a task says run: toss.
   tosser:
     after_session: true
     # Not needed: momail fills in "motoss toss --json -c <this file> scan".
     # command: motoss toss --json -c /etc/ftn/node.yaml scan
   # Not needed either: momail watches <paths.flags>/moread.poke with
-  # toss: true. Other semaphores go here as in config.yaml.
+  # run: toss. Other semaphores go here as in config.yaml.
   # semaphores: []
+  # Your own commands, by name: run by the API, by moread's Mailer dialog
+  # (Run), and by semaphores, tasks and triggers with "run: NAME".
+  # jobs:
+  #   backup:
+  #     command: /home/ftn/bin/backup.sh
   tasks:
     # Toss now and then anyway, in case mail came in another way.
     - cron_spec: "@every 30m"
-      toss: true
+      run: toss
 
 # -----------------------------------------------------------------------------
 # motoss's own settings: the keys of its motoss.yaml, without what is above

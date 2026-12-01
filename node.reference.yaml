@@ -87,8 +87,9 @@
 #       "motoss toss --json -c <this file> scan" (motoss must be on momail's
 #       PATH: in Docker, in momail's container). From then on, motoss runs
 #       whenever something asks: moread (API or poke flag), a task with
-#       "toss: true", the API action "toss". Without mailer.tosser, momail
-#       never runs motoss.
+#       "run: toss", the API action "toss". Without mailer.tosser, momail
+#       never runs motoss. (The tosser is the job named "toss": see
+#       mailer.jobs.)
 #
 #   mailer.tosser.after_session: true
 #       ... and also after every session that brought files. This is what
@@ -127,6 +128,14 @@
 #   Do I still need triggers or semaphores to run the tosser?
 #       No, not with mailer.tosser. Keep triggers for other things (a script
 #       for each received .tic, say), and semaphores for other programs.
+#
+#   Can the API (or moread) run my own commands, as semaphores do?
+#       Yes: name them under mailer.jobs. Each job can be started by the API
+#       (action "run", "job": NAME), by moread's Mailer dialog (Run), and by
+#       a semaphore, task or trigger with "run: NAME". The other way round,
+#       a semaphore, task or trigger can do what the API does with
+#       "action:": "call 2:5083/444", "poll 2:5083/444 crash", "scan",
+#       "mute", "unmute", "reload".
 #
 #   moread is not in Docker / momail is on another machine. What then?
 #       Set reader.mailer.url (and the token comes from mailer.api_token). If
@@ -434,13 +443,38 @@ mailer:
     # exported, problems).
     # command: motoss toss --json -c /etc/ftn/node.yaml scan
 
+  # --- Jobs --------------------------------------------------------------------
+  # Commands momail runs by name, as it runs the tosser: one run at a time,
+  # requests during a run make it run once more, and each run (exit status,
+  # last lines of output) is shown in the dashboard, in moread's Mailer
+  # dialog (with a Run button) and announced on /api/stream. Started by the
+  # API (action "run", "job": NAME) and by semaphores, tasks and triggers
+  # with "run: NAME". The tosser above is the job "toss" (set it in one place
+  # or the other, not both). Default: none.
+  jobs:
+    nodelist:
+      command: "motoss nodelist -c /etc/ftn/node.yaml"
+    backup:
+      command: "/home/ftn/bin/backup.sh"
+      # Also run it after every session that brought files. Default: false.
+      after_session: false
+
+  # Semaphores, tasks and triggers each do exactly one of:
+  #   command: "..."   run a shell command
+  #   run: NAME        run a job ("toss" is the tosser); toss: true = run: toss
+  #   action: "..."    do what the API does: "call ADDRESS",
+  #                    "poll ADDRESS [crash|normal|direct|hold]", "scan",
+  #                    "mute", "unmute", "reload"
+
   # --- Scheduled tasks -----------------------------------------------------------
   # cron_spec: "@hourly", "@every 30m", or five-field cron ("0 3 * * *").
-  # Each task has a command, or toss: true (run the tosser above).
   tasks:
     # Toss now and then anyway, in case mail came in another way.
     - cron_spec: "@every 30m"
-      toss: true
+      run: toss
+    # Call the uplink every hour, mail or not.
+    - cron_spec: "@hourly"
+      action: "poll 2:5083/444"
     # Remove old messages once a night.
     - cron_spec: "0 3 * * *"
       command: "motoss purge -c /etc/ftn/node.yaml"
@@ -453,16 +487,21 @@ mailer:
     - masks: ["*.tic"]
       command: "logger -t momail 'file echo arrived: {file}'"
       run_after_session: true
+    - masks: ["*.ndl", "nodelist.*"]
+      run: nodelist
+      run_after_session: true
 
   # --- Semaphores ----------------------------------------------------------------
-  # Run a command (or the tosser: toss: true) when another program creates a
+  # Run a command, job or action when another program creates a
   # file; momail removes the file first. keep: true leaves the file and reacts
   # when its time changes. moread's poke flag is filled in: not needed here.
   semaphores:
     - path: /home/ftn/flags/scan.now
-      toss: true
-    # - path: /home/ftn/flags/poll.uplink
-    #   command: "momail -q 2:5083/444"
+      run: toss
+    - path: /home/ftn/flags/poll.uplink
+      action: "poll 2:5083/444 crash"
+    # - path: /home/ftn/flags/backup.now
+    #   run: backup
     #   keep: false
 
 
