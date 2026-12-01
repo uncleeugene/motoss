@@ -355,6 +355,12 @@ MUST NOT write to it; the tosser keeps it current, including for messages
 saved by editors (it indexes them when it exports them, and sweeps for
 missing rows at start-up).
 
+The table is contentless: taking a row out of it needs the exact text that
+was indexed, so only its writer can. A message deleted by another program
+may therefore leave its row behind. Readers SHOULD join the results with
+`messages` (on `rowid = messages.id`), which drops such rows and gives the
+area and the rest of the message.
+
 ## 6. Character sets
 
 The character set of a message is, in order of precedence:

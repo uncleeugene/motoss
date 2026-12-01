@@ -109,6 +109,18 @@ paths:
   nodelist_dir: /home/ftn/.data/nodelist
 
 # -----------------------------------------------------------------------------
+# Search index (optional)
+# -----------------------------------------------------------------------------
+# Keep a full-text index of the message base, for editors to search (the
+# message base spec, Section 5.6; moread uses it instead of its own index).
+# Received mail is indexed when it is tossed, mail written here when it is
+# exported; purged messages are taken out. Turned on, it is built on the next
+# run (for a large base this takes a while, once). Turned off, it is removed.
+# Build it again with:  motoss reindex
+# Default: false.
+search_index: false
+
+# -----------------------------------------------------------------------------
 # Special areas
 # -----------------------------------------------------------------------------
 # Created in the message base automatically.

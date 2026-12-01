@@ -37,6 +37,27 @@ func newApp() *cli.App {
 			nodeCommand(),
 			importSquishCommand(),
 			&cli.Command{
+				Name:  "reindex",
+				Usage: "build the message base's search index again (search_index must be on)",
+				Flags: []cli.Flag{configFlag(), waitFlag()},
+				Action: func(c *cli.Context) error {
+					r, err := startRun(configPath(c), c.Duration("wait"), c.App.Writer)
+					if err != nil {
+						return err
+					}
+					defer r.close()
+					if !r.cfg.SearchIndex {
+						return errors.New("search_index is off in the configuration")
+					}
+					start := time.Now()
+					if err := r.base.RebuildFTS(); err != nil {
+						return err
+					}
+					r.log.Printf("search index built again in %s", time.Since(start).Round(time.Millisecond))
+					return nil
+				},
+			},
+			&cli.Command{
 				Name:  "check",
 				Usage: "check a configuration file",
 				Flags: []cli.Flag{configFlag()},

@@ -176,6 +176,12 @@ type Base interface {
 	Close() error
 }
 
+// IndexText gives the text of a message for the full-text index (spec
+// Section 5.6): subject, names and body decoded to UTF-8, the body without
+// kludge, SEEN-BY and PATH lines. areaCharset is the area's default
+// character set, for messages that do not name theirs.
+type IndexText func(m *Message, areaCharset string) (subject, from, to, body string)
+
 var (
 	ErrNotFound = errors.New("msgbase: not found")
 	// ErrNotLocal is returned when changing a message that was received or

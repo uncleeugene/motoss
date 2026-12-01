@@ -271,13 +271,29 @@ func startRun(path string, wait time.Duration, out io.Writer) (_ *run, err error
 	}
 	r.closers = append(r.closers, lock.release)
 
-	r.base, err = sqlitebase.Open(r.cfg.Paths.MessageBase, sqlitebase.Options{
+	opts := sqlitebase.Options{
 		Create: true, SystemAddress: r.cfg.System.Addresses[0], CreatedBy: "motoss " + Version,
-	})
+	}
+	if r.cfg.SearchIndex {
+		cs := r.cfg.AreaDefaults.Charset
+		if cs == "" {
+			cs = "CP866"
+		}
+		opts.FTS = toss.IndexText(cs)
+		opts.FTSVersion = toss.IndexTextVersion + " " + strings.ToUpper(cs)
+	}
+	r.base, err = sqlitebase.Open(r.cfg.Paths.MessageBase, opts)
 	if err != nil {
 		return nil, err
 	}
 	r.closers = append(r.closers, func() { r.base.Close() })
+	// Turned off: remove it, or editors would trust an index nobody keeps.
+	if !r.cfg.SearchIndex && r.base.FTSPresent() {
+		if err := r.base.DropFTS(); err != nil {
+			return nil, err
+		}
+		r.log.Printf("search index removed (search_index is off)")
+	}
 	return r, nil
 }
 

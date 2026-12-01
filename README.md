@@ -33,6 +33,8 @@ on a busy node. Keep backups of your hpt setup while you try it.
   echoes, checked and applied, and indexed in SQLite for routing and for
   looking up nodes (`motoss node`).
 - Purges old messages using each area's age and size limits.
+- Keeps a full-text index of the message base if asked (`search_index`),
+  so that editors such as moread search all areas with it.
 - Runs safely alongside other runs: a second motoss waits for the first one
   to finish.
 - Posts messages from files or scripts, and keeps statistics for traffic

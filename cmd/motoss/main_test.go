@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/uncleeugene/motoss/squish/squishtest"
+
+	"github.com/uncleeugene/motoss/msgbase/sqlitebase"
 )
 
 // setup writes a configuration whose paths are all under a temporary
@@ -224,5 +226,48 @@ func TestPostAndStatsFile(t *testing.T) {
 	}
 	if _, err := runCLI(t, "post", "-c", cfg, "-a", "ru.home", filepath.Join(dir, "missing.txt")); err == nil {
 		t.Error("a missing file was posted")
+	}
+}
+
+func TestSearchIndexSetting(t *testing.T) {
+	path, dir := setup(t)
+	base := filepath.Join(dir, "msgbase.sqlite")
+	hasFTS := func() bool {
+		b, err := sqlitebase.Open(base, sqlitebase.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Close()
+		return b.HasFTS()
+	}
+	if _, err := runCLI(t, "scan", "-c", path); err != nil {
+		t.Fatal(err)
+	}
+	if hasFTS() {
+		t.Fatal("index without search_index")
+	}
+	if _, err := runCLI(t, "reindex", "-c", path); err == nil || !strings.Contains(err.Error(), "search_index is off") {
+		t.Errorf("reindex with the index off: %v", err)
+	}
+
+	cfg, _ := os.ReadFile(path)
+	os.WriteFile(path, append(cfg, []byte("search_index: true\n")...), 0o600)
+	if _, err := runCLI(t, "scan", "-c", path); err != nil {
+		t.Fatal(err)
+	}
+	if !hasFTS() {
+		t.Fatal("search_index: true built no index")
+	}
+	if out, err := runCLI(t, "reindex", "-c", path); err != nil || !strings.Contains(out, "search index built again") {
+		t.Errorf("reindex: %v\n%s", err, out)
+	}
+
+	os.WriteFile(path, cfg, 0o600)
+	out, err := runCLI(t, "scan", "-c", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasFTS() || !strings.Contains(out, "search index removed") {
+		t.Errorf("index left after turning it off:\n%s", out)
 	}
 }

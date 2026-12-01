@@ -41,6 +41,9 @@ type Config struct {
 	FileAnnounce *FileAnnounce `yaml:"file_announce,omitempty"`
 	// Nodelists are kept up to date in paths.nodelist_dir.
 	Nodelists []NodelistConfig `yaml:"nodelists,omitempty"`
+	// SearchIndex keeps the message base's full-text index, for editors
+	// to search (message base spec, Section 5.6).
+	SearchIndex bool `yaml:"search_index,omitempty"`
 }
 
 // Areafix configures the areafix or the filefix robot.

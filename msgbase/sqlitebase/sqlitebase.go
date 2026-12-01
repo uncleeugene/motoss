@@ -46,12 +46,19 @@ type Options struct {
 	// SystemAddress and CreatedBy go into the meta table of a new base.
 	SystemAddress string
 	CreatedBy     string
+	// FTS, if set, keeps the full-text index of the spec (Section 5.6):
+	// the tosser's job. It gives each message's text; FTSVersion names the
+	// way it does, and the index is built again when that changes.
+	// Editors leave it nil.
+	FTS        msgbase.IndexText
+	FTSVersion string
 }
 
 // Base is a message base in a SQLite file.
 type Base struct {
 	db   *gorm.DB
 	inTx bool
+	fts  *ftsEnabled // nil: the index is not kept here
 }
 
 var _ msgbase.Base = (*Base)(nil)
@@ -88,6 +95,10 @@ func Open(path string, opts Options) (*Base, error) {
 		err = b.create(opts)
 	} else {
 		err = b.check()
+	}
+	if err == nil && opts.FTS != nil {
+		b.fts = &ftsEnabled{text: opts.FTS, version: opts.FTSVersion}
+		err = b.ensureFTS()
 	}
 	if err != nil {
 		b.Close()
@@ -180,7 +191,7 @@ func (b *Base) Update(fn func(msgbase.Base) error) error {
 		return fn(b)
 	}
 	return b.db.Transaction(func(tx *gorm.DB) error {
-		return fn(&Base{db: tx, inTx: true})
+		return fn(&Base{db: tx, inTx: true, fts: b.fts})
 	})
 }
 
@@ -243,11 +254,16 @@ func (b *Base) UpdateArea(a *msgbase.Area) error {
 // DeleteArea removes an area with all its messages, flags and last-read
 // positions (foreign keys cascade).
 func (b *Base) DeleteArea(id int64) error {
-	res := b.db.Delete(&areaRow{}, id)
-	if res.Error == nil && res.RowsAffected == 0 {
-		return msgbase.ErrNotFound
-	}
-	return res.Error
+	return b.write(func(tx *Base) error {
+		if err := tx.ftsRemoveWhere(`area_id = ?`, id); err != nil {
+			return err
+		}
+		res := tx.db.Delete(&areaRow{}, id)
+		if res.Error == nil && res.RowsAffected == 0 {
+			return msgbase.ErrNotFound
+		}
+		return res.Error
+	})
 }
 
 // ---- messages --------------------------------------------------------------
@@ -268,7 +284,10 @@ func (b *Base) Add(m *msgbase.Message) error {
 			return err
 		}
 		m.ID = r.ID
-		return tx.linkThread(m)
+		if err := tx.linkThread(m); err != nil {
+			return err
+		}
+		return tx.ftsAdd(m)
 	})
 }
 
@@ -344,11 +363,16 @@ func (b *Base) Replies(id int64) ([]int64, error) {
 }
 
 func (b *Base) Delete(id int64) error {
-	res := b.db.Delete(&messageRow{}, id)
-	if res.Error == nil && res.RowsAffected == 0 {
-		return msgbase.ErrNotFound
-	}
-	return res.Error
+	return b.write(func(tx *Base) error {
+		if err := tx.ftsRemove(id); err != nil {
+			return err
+		}
+		res := tx.db.Delete(&messageRow{}, id)
+		if res.Error == nil && res.RowsAffected == 0 {
+			return msgbase.ErrNotFound
+		}
+		return res.Error
+	})
 }
 
 func (b *Base) SetAttr(id int64, attr uint16) error {
@@ -421,8 +445,28 @@ func (b *Base) MarkExported(ids []int64, at time.Time) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	return b.db.Model(&messageRow{}).Where("id IN ? AND state = ?", ids, string(msgbase.LocalNew)).
-		Updates(map[string]any{"state": string(msgbase.Exported), "exported_at": at.Unix()}).Error
+	return b.write(func(tx *Base) error {
+		var rows []messageRow
+		if tx.fts != nil {
+			if err := tx.db.Where("id IN ? AND state = ?", ids, string(msgbase.LocalNew)).Find(&rows).Error; err != nil {
+				return err
+			}
+		}
+		err := tx.db.Model(&messageRow{}).Where("id IN ? AND state = ?", ids, string(msgbase.LocalNew)).
+			Updates(map[string]any{"state": string(msgbase.Exported), "exported_at": at.Unix()}).Error
+		if err != nil {
+			return err
+		}
+		// Written here and now sent: into the index (spec Section 5.6).
+		for _, r := range rows {
+			m := r.toMessage()
+			m.State = msgbase.Exported
+			if err := tx.ftsAdd(&m); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // ---- read state ------------------------------------------------------------
@@ -504,8 +548,12 @@ func (b *Base) Purge(areaID int64, rule msgbase.PurgeRule) (int, error) {
 	var removed int64
 	err := b.write(func(tx *Base) error {
 		if !rule.Before.IsZero() {
-			res := tx.db.Exec(`DELETE FROM messages WHERE area_id = ? AND arrived_at < ?
-				AND id NOT IN (SELECT id FROM messages WHERE area_id = ? ORDER BY id DESC LIMIT ?)`,
+			const cond = `area_id = ? AND arrived_at < ?
+				AND id NOT IN (SELECT id FROM messages WHERE area_id = ? ORDER BY id DESC LIMIT ?)`
+			if err := tx.ftsRemoveWhere(cond, areaID, rule.Before.Unix(), areaID, rule.Keep); err != nil {
+				return err
+			}
+			res := tx.db.Exec(`DELETE FROM messages WHERE `+cond,
 				areaID, rule.Before.Unix(), areaID, rule.Keep)
 			if res.Error != nil {
 				return res.Error
@@ -513,8 +561,12 @@ func (b *Base) Purge(areaID int64, rule msgbase.PurgeRule) (int, error) {
 			removed += res.RowsAffected
 		}
 		if rule.MaxCount > 0 {
-			res := tx.db.Exec(`DELETE FROM messages WHERE area_id = ?
-				AND id NOT IN (SELECT id FROM messages WHERE area_id = ? ORDER BY id DESC LIMIT ?)`,
+			const cond = `area_id = ?
+				AND id NOT IN (SELECT id FROM messages WHERE area_id = ? ORDER BY id DESC LIMIT ?)`
+			if err := tx.ftsRemoveWhere(cond, areaID, areaID, rule.MaxCount); err != nil {
+				return err
+			}
+			res := tx.db.Exec(`DELETE FROM messages WHERE `+cond,
 				areaID, areaID, rule.MaxCount)
 			if res.Error != nil {
 				return res.Error
