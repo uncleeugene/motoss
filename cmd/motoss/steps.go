@@ -120,14 +120,66 @@ func stepCommands() []*cli.Command {
 			ArgsUsage: "[more steps: " + stepNames() + "]",
 			Description: "Further steps given after the command run in order, in one run: \"motoss toss scan\".\n" +
 				"Every run ends by packing the outbound. Flags go before the further steps.",
-			Flags: []cli.Flag{configFlag(), waitFlag()},
+			Flags: []cli.Flag{configFlag(), waitFlag(), jsonFlag()},
 			Action: func(c *cli.Context) error {
 				names := append([]string{c.Command.Name}, c.Args().Slice()...)
-				return runSteps(configPath(c), names, c.Duration("wait"), c.App.Writer)
+				if !c.Bool("json") {
+					return runSteps(configPath(c), names, c.Duration("wait"), c.App.Writer, nil)
+				}
+				// The report on standard output, the log on standard error.
+				rep := &runReport{Version: Version, Started: time.Now()}
+				err := runSteps(configPath(c), names, c.Duration("wait"), c.App.ErrWriter, rep)
+				rep.finish(err)
+				enc := json.NewEncoder(c.App.Writer)
+				enc.SetIndent("", "  ")
+				if encErr := enc.Encode(rep); encErr != nil && err == nil {
+					err = encErr
+				}
+				return err
 			},
 		})
 	}
 	return cmds
+}
+
+func jsonFlag() cli.Flag {
+	return &cli.BoolFlag{Name: "json",
+		Usage: "print a report of the run as JSON on standard output (the log goes to standard error)"}
+}
+
+// runReport is what --json prints: the run and each step, for programs
+// that run motoss (a mailer showing what a toss did).
+type runReport struct {
+	Version  string       `json:"version"`
+	Started  time.Time    `json:"started"`
+	Finished time.Time    `json:"finished"`
+	OK       bool         `json:"ok"`
+	Error    string       `json:"error,omitempty"`
+	Steps    []stepReport `json:"steps"`
+}
+
+// stepReport is one step: its counts (as in the statistics file) and the
+// lists that otherwise only go to the log.
+type stepReport struct {
+	Step       string `json:"step"`
+	DurationMS int64  `json:"duration_ms"`
+	Error      string `json:"error,omitempty"`
+	*toss.Stats
+	Rejected    []string `json:"rejected,omitempty"`     // packets set aside, with why
+	AutoCreated []string `json:"auto_created,omitempty"` // areas created from incoming echomail
+	Waiting     []string `json:"waiting,omitempty"`      // links whose outbound was busy
+	Warnings    []string `json:"warnings,omitempty"`
+}
+
+func (r *runReport) finish(err error) {
+	r.Finished = time.Now()
+	r.OK = err == nil
+	if err != nil {
+		r.Error = err.Error()
+	}
+	if r.Steps == nil {
+		r.Steps = []stepReport{}
+	}
 }
 
 func waitFlag() cli.Flag {
@@ -137,7 +189,7 @@ func waitFlag() cli.Flag {
 
 // runSteps runs the named steps in order, then packs the outbound unless
 // the last step did.
-func runSteps(path string, names []string, wait time.Duration, out io.Writer) error {
+func runSteps(path string, names []string, wait time.Duration, out io.Writer, rep *runReport) error {
 	var todo []*step
 	for _, n := range names {
 		s := findStep(n)
@@ -209,6 +261,14 @@ func runSteps(path string, names []string, wait time.Duration, out io.Writer) er
 			if failed == nil {
 				failed = err
 			}
+		}
+		if rep != nil {
+			sr := stepReport{Step: s.name, DurationMS: time.Since(start).Milliseconds(), Stats: st,
+				Rejected: st.Rejected, AutoCreated: st.AutoCreated, Waiting: st.Waiting, Warnings: st.Warnings}
+			if err != nil {
+				sr.Error = err.Error()
+			}
+			rep.Steps = append(rep.Steps, sr)
 		}
 	}
 	return failed

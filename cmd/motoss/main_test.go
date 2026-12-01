@@ -271,3 +271,52 @@ func TestSearchIndexSetting(t *testing.T) {
 		t.Errorf("index left after turning it off:\n%s", out)
 	}
 }
+
+// runJSON runs motoss with --json and returns the report (standard
+// output) and the log (standard error) apart.
+func runJSON(t *testing.T, args ...string) (runReport, string, error) {
+	t.Helper()
+	app := newApp()
+	var out, logs bytes.Buffer
+	app.Writer, app.ErrWriter = &out, &logs
+	err := app.Run(append([]string{"motoss"}, args...))
+	var rep runReport
+	if jerr := json.Unmarshal(out.Bytes(), &rep); jerr != nil {
+		t.Fatalf("standard output is not a report: %v\n%s", jerr, out.String())
+	}
+	return rep, logs.String(), err
+}
+
+func TestJSONReport(t *testing.T) {
+	cfg, dir := setup(t)
+	data, _ := os.ReadFile(cfg)
+	os.WriteFile(cfg, []byte(strings.Replace(string(data), "  name: Test Station", "  name: Test Station\n  sysop: Test Sysop", 1)), 0o600)
+	text := filepath.Join(dir, "note.txt")
+	os.WriteFile(text, []byte("Hello\n"), 0o644)
+	if _, err := runCLI(t, "post", "-c", cfg, "-a", "ru.home", "-s", "Note", text); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, logs, err := runJSON(t, "scan", "--json", "-c", cfg)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, logs)
+	}
+	if !rep.OK || rep.Error != "" || rep.Version != Version || rep.Finished.Before(rep.Started) {
+		t.Errorf("report: %+v", rep)
+	}
+	if len(rep.Steps) != 2 || rep.Steps[0].Step != "scan" || rep.Steps[1].Step != "pack" {
+		t.Fatalf("steps: %+v", rep.Steps)
+	}
+	if rep.Steps[0].Exported != 1 || rep.Steps[0].Areas["RU.HOME"] == nil {
+		t.Errorf("scan step: %+v", rep.Steps[0].Stats)
+	}
+	if !strings.Contains(logs, "scan: exported 1 ") {
+		t.Errorf("the log did not go to standard error:\n%s", logs)
+	}
+
+	// A run that fails still reports, with ok false.
+	rep, _, err = runJSON(t, "toss", "--json", "-c", filepath.Join(dir, "missing.yaml"))
+	if err == nil || rep.OK || rep.Error == "" || len(rep.Steps) != 0 {
+		t.Errorf("failed run: %v %+v", err, rep)
+	}
+}

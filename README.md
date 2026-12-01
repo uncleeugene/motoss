@@ -134,6 +134,16 @@ If another run is working, motoss waits for it to finish, by default for up
 to 10 minutes (set this with `--wait`). motoss logs to the screen and,
 if `log_file` is set, to that file as well.
 
+For programs that run motoss, such as a mailer, `--json` prints a report of
+the run on standard output when it ends, and sends the log to standard error:
+whether it worked, and for each step what it did (messages stored and
+exported per area, packets per link, packets set aside, busy links,
+warnings), in the format of the statistics file:
+
+```
+motoss toss --json -c motoss.yaml scan
+```
+
 ## File echoes
 
 File areas are set up under `file_areas` in the configuration, with
