@@ -41,9 +41,6 @@ does not stop the other. No supervisord is needed.
    chmod 600 config/node.yaml
    ```
 
-   (momail does not create the folder of its log file, so `data/logs` must
-   be there before the first start.)
-
    Existing mail and outbound go in `data`, under the paths
    `config/node.yaml` gives (`data/mail/msgbase.sqlite` and so on).
 

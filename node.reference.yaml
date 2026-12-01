@@ -381,17 +381,19 @@ mailer:
   # nodelist_file: /home/ftn/nodelist/nodelist.365
 
   # --- Logs ----------------------------------------------------------------------
-  # The log. Default: momail.log in the working folder. momail does not
-  # create its folder: make sure it exists.
+  # The log. Default: momail.log in the working folder. Its folder is
+  # created when missing.
   log_file: /home/ftn/logs/momail.log
   # Rotate the log (rename it to .old) at this size, in KB. 0: never.
   # Default: 0.
   log_max_size: 10240
-  # A line per session. Default: none.
-  session_log: /home/ftn/logs/session.log
-  # The dashboard's session history (90 days, JSON lines). Default:
-  # sessions.jsonl beside log_file; "off" keeps it in memory only.
+  # Every session (90 days, JSON lines): the dashboard's history and charts,
+  # and what analyze_logs.py reads. Default: sessions.jsonl beside
+  # log_file; "off" keeps it in memory only.
   # session_history: /home/ftn/logs/sessions.jsonl
+  # The old text session log: no longer written (from momail 0.6.2-alpha).
+  # If set, it only fills a new session_history once. Default: none.
+  # session_log: /home/ftn/logs/session.log
 
   # --- Server ----------------------------------------------------------------
   # The BinkP port. Default: 24554.
