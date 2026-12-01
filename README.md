@@ -157,7 +157,8 @@ motoss node-config --mailer config.yaml --tosser motoss.yaml --reader moread.yam
 ```
 
 It says where the files disagree, and each program then reads exactly what
-it read before. Without `-c`, motoss looks for `$MOTOSS_CONFIG`,
+it read before. [node.example.yaml](node.example.yaml) is a complete,
+commented example. Without `-c`, motoss looks for `$MOTOSS_CONFIG`,
 `$FTN_CONFIG`, `./motoss.yaml`, `~/.config/ftn/node.yaml` and
 `/etc/ftn/node.yaml`, in that order. Areafix and new areas are written to
 the file's `tosser` section.

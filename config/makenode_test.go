@@ -331,3 +331,17 @@ func TestFind(t *testing.T) {
 		t.Errorf("MOTOSS_CONFIG: %q", p)
 	}
 }
+
+// The node configuration example must stay a working configuration.
+func TestNodeExample(t *testing.T) {
+	c, err := Load("../node.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Paths.Outbound != "/home/ftn/outbound/outbound" || len(c.Links) != 2 || len(c.EchoAreas) != 2 || !c.SearchIndex {
+		t.Errorf("example as motoss reads it: outbound %s, %d links, %d areas", c.Paths.Outbound, len(c.Links), len(c.EchoAreas))
+	}
+	if c.Links[1].Password != "pktpw" {
+		t.Errorf("packet password of 2:5020/1: %q", c.Links[1].Password)
+	}
+}
