@@ -36,6 +36,7 @@ func newApp() *cli.App {
 			hatchCommand(),
 			nodeCommand(),
 			importSquishCommand(),
+			nodeConfigCommand(),
 			&cli.Command{
 				Name:  "reindex",
 				Usage: "build the message base's search index again (search_index must be on)",
@@ -97,7 +98,8 @@ func newApp() *cli.App {
 }
 
 func configFlag() cli.Flag {
-	return &cli.StringFlag{Name: "config", Aliases: []string{"c"}, Value: "motoss.yaml", Usage: "configuration file"}
+	return &cli.StringFlag{Name: "config", Aliases: []string{"c"},
+		Usage: "configuration file (default: $MOTOSS_CONFIG, $FTN_CONFIG, ./motoss.yaml, ~/.config/ftn/node.yaml, /etc/ftn/node.yaml)"}
 }
 
 // configPath is the -c flag given to the command, or else to motoss
@@ -108,7 +110,11 @@ func configPath(c *cli.Context) string {
 			return ctx.String("config")
 		}
 	}
-	return c.String("config")
+	p, err := config.Find()
+	if err != nil {
+		return "motoss.yaml" // reading it says it is not there
+	}
+	return p
 }
 
 func importHPT(src, dst, charset string, force bool, out io.Writer) error {

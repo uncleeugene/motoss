@@ -144,6 +144,24 @@ warnings), in the format of the statistics file:
 motoss toss --json -c motoss.yaml scan
 ```
 
+## One configuration for the node
+
+A node that runs momail, motoss and moread can keep one file for all
+three, `node.yaml`, instead of three that repeat each other (addresses,
+directories, links and passwords): see
+[docs/node-config-spec.md](docs/node-config-spec.md). Write it from the
+files you have:
+
+```
+motoss node-config --mailer config.yaml --tosser motoss.yaml --reader moread.yaml -o node.yaml
+```
+
+It says where the files disagree, and each program then reads exactly what
+it read before. Without `-c`, motoss looks for `$MOTOSS_CONFIG`,
+`$FTN_CONFIG`, `./motoss.yaml`, `~/.config/ftn/node.yaml` and
+`/etc/ftn/node.yaml`, in that order. Areafix and new areas are written to
+the file's `tosser` section.
+
 ## File echoes
 
 File areas are set up under `file_areas` in the configuration, with

@@ -44,6 +44,16 @@ func Apply(path string, edits []Edit) error {
 		return fmt.Errorf("config: %s: not a configuration", path)
 	}
 	root := doc.Content[0]
+	// In a node configuration, motoss's part is the tosser section.
+	node := valueOf(root, "node") != nil
+	if node {
+		t := valueOf(root, "tosser")
+		if t == nil {
+			t = &yaml.Node{Kind: yaml.MappingNode}
+			root.Content = append(root.Content, scalar("tosser"), t)
+		}
+		root = t
+	}
 	// A section is added to the file only when an edit needs it.
 	section := func(key string) *yaml.Node {
 		n := valueOf(root, key)
@@ -115,7 +125,13 @@ func Apply(path string, edits []Edit) error {
 		return err
 	}
 	enc.Close()
-	if _, err := Parse(buf.Bytes()); err != nil {
+	check := buf.Bytes()
+	if node {
+		if check, err = FromNode(check, path); err != nil {
+			return fmt.Errorf("config: %s: %w", path, err)
+		}
+	}
+	if _, err := Parse(check); err != nil {
 		return fmt.Errorf("config: the change would make %s invalid: %w", path, err)
 	}
 	info, err := os.Stat(path)
@@ -148,6 +164,9 @@ func Apply(path string, edits []Edit) error {
 func scalar(v string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Value: v} }
 
 func valueOf(m *yaml.Node, key string) *yaml.Node {
+	if m == nil {
+		return nil
+	}
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {
 			return m.Content[i+1]

@@ -302,6 +302,10 @@ func startRun(path string, wait time.Duration, out io.Writer) (_ *run, err error
 	if r.cfg, err = config.Load(path); err != nil {
 		return nil, err
 	}
+	nodeFile := false
+	if data, err := os.ReadFile(path); err == nil {
+		nodeFile = config.IsNode(data)
+	}
 	r.tc, _ = r.cfg.Toss()
 	r.tc.ProductName = "motoss " + Version
 
@@ -318,6 +322,9 @@ func startRun(path string, wait time.Duration, out io.Writer) (_ *run, err error
 		logw = io.MultiWriter(out, f)
 	}
 	r.log = log.New(logw, "", log.LstdFlags)
+	if nodeFile {
+		r.log.Printf("configuration: %s (node configuration)", path)
+	}
 
 	if err := os.MkdirAll(filepath.Dir(r.cfg.Paths.MessageBase), 0o755); err != nil {
 		return nil, err
