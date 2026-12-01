@@ -24,6 +24,9 @@
 #
 # Paths are best absolute. Relative paths in "paths" count from this file's
 # folder.
+#
+# For Docker, docker/ has a compose file for two containers (momail with
+# motoss, and moread) and a node.yaml with the containers' paths.
 
 # -----------------------------------------------------------------------------
 # Who this node is: every program reads it.

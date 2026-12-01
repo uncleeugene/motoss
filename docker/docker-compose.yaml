@@ -1,0 +1,51 @@
+# A FidoNet node in two containers: momail (mailer, which runs motoss, the
+# tosser) and moread (reader), sharing one data folder and one
+# configuration, config/node.yaml. See README.md in this folder.
+#
+#     mkdir -p data/{logs,mail,nodelist,flags,outbound} data/inbound/{unprotected,partial,temp}
+#     sudo chown -R 1000:1000 data config
+#     docker compose up -d --build
+#     docker compose logs moread     # the setup code for the first login
+
+services:
+  momail:
+    build:
+      context: .
+      dockerfile: momail.Dockerfile
+    image: momail-motoss:latest
+    container_name: momail
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "24554:24554"          # BinkP, open to the network
+      # The API stays on the compose network, for moread. To reach
+      # momail's dashboard from this machine too:
+      # - "127.0.0.1:8080:8080"
+    volumes:
+      - ./data:/home/ftn/data
+      # The folder, not the file: motoss saves areafix changes by writing
+      # a new file beside it and renaming it over the old one.
+      - ./config:/etc/ftn
+    environment:
+      - TZ=Asia/Almaty
+      - MOMAIL_API_LISTEN=0.0.0.0
+
+  moread:
+    build: https://github.com/uncleeugene/moread.git#v0.4.0
+    image: moread:0.4.0
+    container_name: moread
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      - momail
+    ports:
+      # This machine only: put a reverse proxy with HTTPS in front to
+      # reach it from elsewhere (and set reader.secure_cookie: true).
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - ./data:/home/ftn/data
+      - ./config:/etc/ftn:ro
+    environment:
+      - TZ=Asia/Almaty
+      # moread's image looks for /config/moread.yaml: point it here.
+      - MOREAD_CONFIG=/etc/ftn/node.yaml
