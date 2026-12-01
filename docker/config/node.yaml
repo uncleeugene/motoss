@@ -46,7 +46,7 @@ mailer:
     after_session: true
   tasks:
     - cron_spec: "@every 30m"
-      toss: true
+      run: toss
 
 tosser:
   paths:

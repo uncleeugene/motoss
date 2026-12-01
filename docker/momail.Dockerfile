@@ -4,7 +4,7 @@
 
 FROM golang:1.25-alpine AS build
 RUN apk add --no-cache git
-ARG MOMAIL_VERSION=v0.5.0-alpha
+ARG MOMAIL_VERSION=v0.6.0-alpha
 ARG MOTOSS_VERSION=v0.4.0
 RUN git clone --depth 1 --branch "$MOMAIL_VERSION" https://github.com/uncleeugene/momail.git /src/momail \
  && cd /src/momail \
