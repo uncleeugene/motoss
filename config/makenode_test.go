@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -343,5 +344,28 @@ func TestNodeExample(t *testing.T) {
 	}
 	if c.Links[1].Password != "pktpw" {
 		t.Errorf("packet password of 2:5020/1: %q", c.Links[1].Password)
+	}
+}
+
+// node.reference.yaml explains every setting: it must load, and every
+// motoss key must be in it (set, or shown commented out).
+func TestNodeReference(t *testing.T) {
+	data, err := os.ReadFile("../node.reference.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load("../node.reference.yaml")
+	if err != nil {
+		t.Fatalf("node.reference.yaml does not load: %v", err)
+	}
+	if _, err := c.Toss(); err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]bool{}
+	collectKeys(reflect.TypeOf(Config{}), keys)
+	for k := range keys {
+		if !regexp.MustCompile(`(?m)^\s*(#\s*)?(- )?` + regexp.QuoteMeta(k) + `:`).Match(data) {
+			t.Errorf("option %q is not in node.reference.yaml", k)
+		}
 	}
 }

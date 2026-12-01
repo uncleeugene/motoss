@@ -5,6 +5,9 @@
 # (reader) all read it, instead of three files that repeat each other. The
 # format is described in docs/node-config-spec.md.
 #
+# Every setting of the three programs, and how they work together, is
+# explained in node.reference.yaml.
+#
 # Write yours from the files you have, rather than from this example:
 #
 #     motoss node-config --mailer config.yaml --tosser motoss.yaml \

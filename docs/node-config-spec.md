@@ -35,6 +35,8 @@ for all three. Each program logs which file it uses.
 ## 3. Layout
 
 A complete, commented example: [node.example.yaml](../node.example.yaml).
+Every setting of the three programs, each explained, and how they work
+together: [node.reference.yaml](../node.reference.yaml).
 
 ```yaml
 node:            # who this node is: everyone reads it
