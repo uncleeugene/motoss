@@ -34,9 +34,10 @@ for all three. Each program logs which file it uses.
 
 ## 3. Layout
 
-A complete, commented example: [node.example.yaml](../node.example.yaml).
-Every setting of the three programs, each explained, and how they work
-together: [node.reference.yaml](../node.reference.yaml).
+Commented examples for a node and a point, and every setting of the three
+programs, each explained, with how they work together
+(`node.reference.yaml`): [monode](https://github.com/uncleeugene/monode),
+which also runs such a node in Docker.
 
 ```yaml
 node:            # who this node is: everyone reads it

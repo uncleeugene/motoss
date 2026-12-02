@@ -157,10 +157,11 @@ motoss node-config --mailer config.yaml --tosser motoss.yaml --reader moread.yam
 ```
 
 It says where the files disagree, and each program then reads exactly what
-it read before. [node.example.yaml](node.example.yaml) is a complete,
-commented example, [node.reference.yaml](node.reference.yaml) explains every
-setting of the three programs and how they work together, and [docker/](docker/) runs such a node in two
-containers (momail with motoss, and moread) with one compose file. Without `-c`, motoss looks for `$MOTOSS_CONFIG`,
+it read before. [monode](https://github.com/uncleeugene/monode) runs such a
+node (or point) in Docker, in two containers (momail with motoss, and
+moread), and has commented examples for a node and a point and
+`node.reference.yaml`, which explains every setting of the three programs
+and how they work together. Without `-c`, motoss looks for `$MOTOSS_CONFIG`,
 `$FTN_CONFIG`, `./motoss.yaml`, `~/.config/ftn/node.yaml` and
 `/etc/ftn/node.yaml`, in that order. Areafix and new areas are written to
 the file's `tosser` section.
