@@ -276,6 +276,21 @@ func TestFromNodeChecks(t *testing.T) {
 	}
 }
 
+// avocado's section is not motoss's to read: it is accepted and left alone.
+func TestFromNodeIgnoresBBS(t *testing.T) {
+	plain, err := FromNode([]byte("node: {name: x}\n"), "/etc/ftn/node.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withBBS, err := FromNode([]byte("node: {name: x}\nbbs:\n  telnet_listen: \":2323\"\n  levels: {10: {minutes_per_day: 60}}\n"), "/etc/ftn/node.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(plain) != string(withBBS) {
+		t.Errorf("bbs changed motoss's configuration:\n%s\nvs\n%s", plain, withBBS)
+	}
+}
+
 func TestMakeNodeKeepsTosserAsItWas(t *testing.T) {
 	// The tosser has no nodelist folder; the mailer has one. The tosser
 	// must not gain it: it stays the mailer's.
