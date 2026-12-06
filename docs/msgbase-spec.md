@@ -1,6 +1,6 @@
 # FTN message base in SQLite — specification
 
-**Format version 1.0 — draft**
+**Format version 1.1 — draft**
 
 This document defines how FidoNet-technology (FTN) messages are stored in a
 SQLite database, so that a tosser and one or more message editors can share
@@ -109,7 +109,7 @@ Required keys:
 
 | Key | Example | Meaning |
 |---|---|---|
-| `format` | `1.0` | Full format version, `major.minor` (Section 10). |
+| `format` | `1.1` | Full format version, `major.minor` (Section 10). |
 | `created_by` | `motoss 0.1.0` | Program that created the file. |
 | `system_address` | `2:5083/85` | Main address of the system the base belongs to. |
 
@@ -193,7 +193,15 @@ CREATE INDEX messages_msgid  ON messages(msgid)  WHERE msgid IS NOT NULL;
 CREATE INDEX messages_reply  ON messages(reply)  WHERE reply IS NOT NULL;
 CREATE INDEX messages_local  ON messages(id)      WHERE state = 'local';
 CREATE INDEX messages_to     ON messages(to_name);
+CREATE INDEX messages_reply_to ON messages(reply_to_id) WHERE reply_to_id IS NOT NULL;
+CREATE INDEX messages_copy_of  ON messages(copy_of_id)  WHERE copy_of_id  IS NOT NULL;
 ```
+
+**Indexes on `reply_to_id` and `copy_of_id`** (format 1.1). Both point at
+other messages with `ON DELETE SET NULL`, so deleting a message makes
+SQLite look for messages pointing at it. Without these indexes that is a
+scan of the whole table for every message deleted: on a base of 300,000
+messages, half a second each. They also serve "replies to this message".
 
 **Identity and order.** `id` is assigned by SQLite in arrival order.
 `AUTOINCREMENT` is required: without it SQLite reuses the highest `id`
@@ -493,7 +501,9 @@ exported copy.
 - Editors MAY change a message while its `state` is `local` (editing a
   message before it is sent). Once `exported` or `received`, editors MAY
   change only `attr` (for example the received bit).
-- Deleting a message is a `DELETE` of its row; its flags go with it.
+- Deleting a message is a `DELETE` of its row; its flags go with it, and
+  replies and copies pointing at it get `NULL` (cheap with the indexes of
+  format 1.1).
   Duplicate detection MUST NOT rely on the `messages` table, so deleting
   messages never lets duplicates back in (Section 9).
 - Removing old messages (purging) is done by the tosser or a maintenance
@@ -527,6 +537,14 @@ number.
 The program that upgrades a file to a new version does so in one
 transaction and updates both `meta.format` and `user_version`.
 
+Versions so far:
+
+- **1.0**: the first.
+- **1.1**: adds the indexes `messages_reply_to` and `messages_copy_of`
+  (Section 5). A program that knows 1.1 upgrades a 1.0 file it opens for
+  writing: it creates whichever of the two is missing and sets
+  `meta.format` to `1.1`.
+
 ## 11. Creating a base
 
 ```sql
@@ -537,7 +555,7 @@ PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 -- the tables and indexes of Section 5
 INSERT INTO meta (key, value) VALUES
-    ('format', '1.0'),
+    ('format', '1.1'),
     ('created_by', 'motoss 0.1.0'),
     ('system_address', '2:5083/85');
 ```
