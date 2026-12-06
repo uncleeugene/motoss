@@ -35,11 +35,11 @@ TODO; trying things on the live node: monode's TODO.
 
 ## Done
 
-### The `bbs` section (node configuration 1.1)
+### The `bbs` section (node configuration 1.1, motoss 0.4.2)
 
 avocado's `bbs` section is in the spec (3.4) and motoss accepts it and
-leaves it alone. Not released yet; momail and moread must accept it too
-before a `node.yaml` with it loads anywhere.
+leaves it alone. Released in momail 0.8.3-alpha, motoss 0.4.2 and moread
+0.6.4; monode builds them.
 
 ### Message base format 1.1 (motoss 0.4.1)
 
