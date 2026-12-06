@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/glebarez/sqlite"
@@ -26,11 +27,15 @@ const (
 	// FormatMajor and FormatMinor are the format version this package
 	// writes.
 	FormatMajor = 1
-	FormatMinor = 0
+	FormatMinor = 1
 )
 
-//go:embed migrations/0001_format_1_0.sql
+//go:embed migrations/*.sql
 var migrations embed.FS
+
+// minorMigrations bring a base of format 1.x up to the next minor version:
+// minorMigrations[n] is from 1.n to 1.n+1.
+var minorMigrations = []string{"migrations/0002_format_1_1.sql"}
 
 var (
 	// ErrNotMsgBase is returned for a SQLite file that is not a message base.
@@ -129,6 +134,15 @@ func (b *Base) create(opts Options) error {
 			if err := tx.Exec(string(ddl)).Error; err != nil {
 				return err
 			}
+			for _, m := range minorMigrations {
+				more, err := migrations.ReadFile(m)
+				if err != nil {
+					return err
+				}
+				if err := tx.Exec(string(more)).Error; err != nil {
+					return err
+				}
+			}
 			if err := tx.Exec(fmt.Sprintf("PRAGMA application_id = %d", ApplicationID)).Error; err != nil {
 				return err
 			}
@@ -163,7 +177,63 @@ func (b *Base) check() error {
 	if version > FormatMajor {
 		return fmt.Errorf("%w (format %d, supported %d)", ErrUnsupportedVersion, version, FormatMajor)
 	}
+	return b.upgrade()
+}
+
+// upgrade brings a base of an older minor version up to FormatMinor, in
+// one transaction (spec, Section 10). An index that is already there (made
+// by hand, say) is kept. A base that cannot be written stays as it is:
+// readers can use it, and the next writer upgrades it.
+func (b *Base) upgrade() error {
+	format, err := b.Meta("format")
+	if err != nil {
+		return err
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(format, "%d.%d", &major, &minor); err != nil || major != FormatMajor || minor >= FormatMinor {
+		return nil
+	}
+	err = b.db.Transaction(func(tx *gorm.DB) error {
+		for _, m := range minorMigrations[minor:FormatMinor] {
+			ddl, err := migrations.ReadFile(m)
+			if err != nil {
+				return err
+			}
+			for _, stmt := range strings.Split(string(ddl), "\n") {
+				stmt = strings.TrimSpace(stmt)
+				if stmt == "" || strings.HasPrefix(stmt, "--") {
+					continue
+				}
+				if f := strings.Fields(stmt); len(f) > 2 && f[0] == "CREATE" && f[1] == "INDEX" {
+					var n int64
+					if err := tx.Raw(`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, f[2]).Scan(&n).Error; err != nil {
+						return err
+					}
+					if n > 0 {
+						continue
+					}
+				}
+				if err := tx.Exec(stmt).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return tx.Model(&metaRow{}).Where("key = ?", "format").
+			Update("value", fmt.Sprintf("%d.%d", FormatMajor, FormatMinor)).Error
+	})
+	if err != nil && isReadOnly(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("sqlitebase: upgrading the base from format %s: %w", format, err)
+	}
 	return nil
+}
+
+// isReadOnly reports whether err says the base cannot be written.
+func isReadOnly(err error) bool {
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "readonly") || strings.Contains(s, "read-only") || strings.Contains(s, "read only")
 }
 
 // Meta returns a value of the meta table ("" if absent).

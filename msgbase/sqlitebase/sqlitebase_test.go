@@ -102,8 +102,78 @@ func TestSchemaMatchesSpec(t *testing.T) {
 	}
 	var format string
 	got.QueryRow("SELECT value FROM meta WHERE key = 'format'").Scan(&format)
-	if format != "1.0" {
+	if format != "1.1" {
 		t.Errorf("meta format %q", format)
+	}
+}
+
+// A base of format 1.0 is upgraded to 1.1 when opened: the indexes on
+// reply_to_id and copy_of_id appear, one made by hand is kept, and the
+// messages are untouched.
+func TestUpgradeFrom1_0(t *testing.T) {
+	b, path := newBase(t)
+	a := &msgbase.Area{Tag: "RU.TEST", Kind: msgbase.Echo, CreatedAt: time.Now()}
+	if err := b.CreateArea(a); err != nil {
+		t.Fatal(err)
+	}
+	orig := &msgbase.Message{AreaID: a.ID, From: []byte("A"), To: []byte("B"), Subject: []byte("s"), Text: []byte("x")}
+	if err := b.Add(orig); err != nil {
+		t.Fatal(err)
+	}
+	reply := &msgbase.Message{AreaID: a.ID, From: []byte("B"), To: []byte("A"), Subject: []byte("Re: s"), Text: []byte("y"), ReplyToID: orig.ID}
+	if err := b.Add(reply); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+
+	// Back to 1.0, with messages_copy_of made by hand under another
+	// definition (to see that it is kept, not rebuilt).
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`DROP INDEX messages_reply_to`, `DROP INDEX messages_copy_of`,
+		`CREATE INDEX messages_copy_of ON messages(copy_of_id)`,
+		`UPDATE meta SET value = '1.0' WHERE key = 'format'`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	db.Close()
+
+	b2, err := Open(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b2.Close()
+	if f, _ := b2.Meta("format"); f != "1.1" {
+		t.Errorf("format after the upgrade: %q", f)
+	}
+	db, _ = sql.Open("sqlite", path)
+	defer db.Close()
+	idx := schema(t, db)
+	if !strings.Contains(idx["messages_reply_to"], "reply_to_id") {
+		t.Errorf("messages_reply_to: %q", idx["messages_reply_to"])
+	}
+	if strings.Contains(idx["messages_copy_of"], "WHERE") {
+		t.Errorf("the hand-made messages_copy_of was rebuilt: %q", idx["messages_copy_of"])
+	}
+	var plan string
+	var id, parent, notused int
+	db.QueryRow(`EXPLAIN QUERY PLAN SELECT id FROM messages WHERE reply_to_id = 1`).Scan(&id, &parent, &notused, &plan)
+	if !strings.Contains(plan, "messages_reply_to") {
+		t.Errorf("looking for replies does not use the index: %s", plan)
+	}
+
+	// Deleting the original leaves the reply, pointing at nothing.
+	if err := b2.Delete(orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b2.Get(reply.ID)
+	if err != nil || got.ReplyToID != 0 {
+		t.Errorf("the reply after deleting the original: %+v, %v", got, err)
 	}
 }
 
