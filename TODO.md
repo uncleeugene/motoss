@@ -29,13 +29,17 @@ TODO; trying things on the live node: monode's TODO.
   existing schedules, or warns once and does messages only. Update the
   docs that mention it (monode's `node.reference.yaml` and examples, which
   schedule `motoss purge` nightly, and motoss's README).
-- **For avocado:** `bbs` in the node configuration spec, accepted (and
-  ignored) by motoss (avocado's TODO).
 - **Releases are built by hand** (the zips) while GitHub Actions is locked
   by a billing issue on the account; the release workflow fails on every
   tag until it is sorted out in GitHub's settings.
 
 ## Done
+
+### The `bbs` section (node configuration 1.1)
+
+avocado's `bbs` section is in the spec (3.4) and motoss accepts it and
+leaves it alone. Not released yet; momail and moread must accept it too
+before a `node.yaml` with it loads anywhere.
 
 ### Message base format 1.1 (motoss 0.4.1)
 

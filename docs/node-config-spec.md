@@ -1,6 +1,6 @@
 # One configuration for the node — specification (draft)
 
-Status: version 1.
+Status: version 1.1: version 1 and the `bbs` section (3.4).
 
 ## 1. Scope
 
@@ -8,11 +8,12 @@ A node that runs momail (mailer), motoss (tosser) and moread (reader)
 describes itself three times today: addresses, sysop, inbound and outbound
 directories, nodelists and links with their passwords are repeated in
 `config.yaml`, `motoss.yaml` and `moread.yaml`. This document defines one
-file, the **node configuration**, that all three read, and where they find
-it without `-c`.
+file, the **node configuration**, that all of them read, and where they
+find it without `-c`.
 
 Each program's own file keeps working unchanged. The node configuration is
 for nodes that run the suite; a program used alone does not need it.
+avocado, the BBS, reads it too (from version 1.1).
 
 ## 2. Finding the configuration
 
@@ -20,17 +21,17 @@ Each program looks, in this order, and takes the first it finds:
 
 1. the file given with `-c FILE`;
 2. the file named by the program's variable: `MOMAIL_CONFIG`,
-   `MOTOSS_CONFIG`, `MOREAD_CONFIG`;
+   `MOTOSS_CONFIG`, `MOREAD_CONFIG`, `AVOCADO_CONFIG`;
 3. the file named by `FTN_CONFIG` (a node configuration);
 4. the program's own file in the current directory: `config.yaml`,
-   `motoss.yaml`, `moread.yaml` (as today);
+   `motoss.yaml`, `moread.yaml`, `avocado.yaml` (as today);
 5. `node.yaml` in `$XDG_CONFIG_HOME/ftn/` (default `~/.config/ftn/`);
 6. `/etc/ftn/node.yaml`. On Windows instead of 5 and 6:
    `%APPDATA%\ftn\node.yaml`.
 
 A file is a node configuration if its top level has a `node` key;
 otherwise it is the program's own file. So `-c /etc/ftn/node.yaml` works
-for all three. Each program logs which file it uses.
+for all of them. Each program logs which file it uses.
 
 ## 3. Layout
 
@@ -67,11 +68,12 @@ links:
 mailer: { ... }  # momail's own settings
 tosser: { ... }  # motoss's own settings
 reader: { ... }  # moread's own settings
+bbs: { ... }     # avocado's own settings (version 1.1)
 ```
 
 Any other top-level key is an error, in every program, so that a typo is
 caught. Each program checks its own section strictly and ignores the
-other two.
+others.
 
 ### 3.1 node
 
@@ -123,6 +125,26 @@ a `tosser` block; an empty block (`tosser: {}`) is enough. So a link that
 only one program knows (a node you only call, a link that only sends you
 packets through another mailer) is written once, with one block.
 
+### 3.4 bbs
+
+avocado's own settings: those of its `avocado.yaml`, in a section of
+their own like the others. It takes `node.name`, `node.sysop`,
+`node.location` and the first of `node.addresses` as its defaults, the
+message base and the nodelist folder from `paths`, and momail's API as
+moread does (section 4). `bbs.name` may name the BBS apart from the node.
+
+```yaml
+bbs:
+  name: Jazz Station BBS      # default: node.name
+  telnet_listen: ":2323"
+  web_listen: ":8070"
+  data_dir: /home/ftn/data/bbs
+```
+
+Programs released before version 1.1 refuse the `bbs` key as unknown, so
+a node configuration with it needs momail 0.8.3-alpha, motoss 0.4.2 and
+moread 0.6.4 or newer. A node that has not added `bbs` reads as before.
+
 ## 4. What the programs derive
 
 So that a node configuration needs little beyond the shared facts:
@@ -138,7 +160,8 @@ So that a node configuration needs little beyond the shared facts:
   default.
 - moread's `mailer.url` defaults to `http://127.0.0.1:<mailer.api_port>`
   and its token to `mailer.api_token`. In Docker the reader usually needs
-  `reader.mailer.url` set to the mailer's service name.
+  `reader.mailer.url` set to the mailer's service name. avocado takes
+  its `mailer.url` and token the same way (`bbs.mailer.url`).
 
 ## 5. Writing
 
@@ -153,8 +176,8 @@ configuration it reloads only when what it reads (`node`, `paths`,
 ## 6. Permissions
 
 The file holds every password and token. Keep it readable by its owner
-only (`chmod 600`). In Docker, motoss needs it writable; momail and moread
-can mount it read-only.
+only (`chmod 600`). In Docker, motoss needs it writable; momail, moread
+and avocado can mount it read-only.
 
 ## 7. Converting
 
