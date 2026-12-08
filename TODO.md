@@ -35,8 +35,7 @@ TODO; trying things on the live node: monode's TODO.
 
 ## Done
 
-- **Local netmail to this system** (branch fix/local-netmail-to-self, not
-  released): netmail written here to one of `node.addresses` is no longer
+- **Local netmail to this system** (0.4.3, PR #8): netmail written here to one of `node.addresses` is no longer
   routed (a catch-all route sent it to the uplink); scan marks it
   exported and counts it as `delivered`. Spec 8.3 says so.
 ### The `bbs` section (node configuration 1.1, motoss 0.4.2)
