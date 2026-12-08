@@ -549,6 +549,42 @@ func TestExportLocal(t *testing.T) {
 	}
 }
 
+// Netmail written here to one of this system's own addresses has
+// arrived: the catch-all route must not send it to the uplink. A point
+// of ours is not ours, and is routed as usual.
+func TestExportNetmailToSelf(t *testing.T) {
+	e := newEnv(t, "pw444")
+	netmail, _ := e.base.Area("NETMAIL")
+	note := func(id, to string) msgbase.Message {
+		return msgbase.Message{AreaID: netmail.ID, From: []byte("Eugene Erokhin"), To: []byte("Eugene Erokhin"), Subject: []byte("Note"),
+			Text: []byte("\x01MSGID: 2:5083/85 " + id + "\rRemember\r"), OrigAddr: "2:5083/85", DestAddr: to,
+			MsgID: "2:5083/85 " + id, State: msgbase.LocalNew, WrittenAt: friday, Attr: 0x101}
+	}
+	local := []msgbase.Message{note("1", "2:5083/85"), note("2", "2:5083/85.100")}
+	for i := range local {
+		if err := e.base.Add(&local[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := e.run()
+	if st.Delivered != 1 || st.Exported != 1 {
+		t.Fatalf("stats %+v", st)
+	}
+	if p, _ := e.base.Pending(); len(p) != 0 {
+		t.Error("still pending")
+	}
+	if up, _ := e.outbound(addr("2:5083/444")); len(up) != 0 {
+		t.Errorf("sent to the uplink: %d", len(up))
+	}
+	if pt, _ := e.outbound(addr("2:5083/85.100")); len(pt) != 1 {
+		t.Errorf("the point got %d", len(pt))
+	}
+	m, err := e.base.Get(local[0].ID)
+	if err != nil || m.State != msgbase.Exported || m.AreaID != netmail.ID {
+		t.Errorf("kept: %+v %v", m, err)
+	}
+}
+
 func TestCarbonCopy(t *testing.T) {
 	e := newEnv(t, "pw444")
 	e.packet(e.cfg.SecureInbound, "2:5083/444", "pw444",
