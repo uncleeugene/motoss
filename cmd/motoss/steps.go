@@ -73,7 +73,11 @@ var steps = []step{
 		usage: "export messages written locally (by editors and areafix) to links",
 		run:   func(t *toss.Tosser, st *toss.Stats) error { return t.Export(st) },
 		report: func(l *log.Logger, st *toss.Stats, took time.Duration) {
-			l.Printf("scan: exported %d messages; %d echomail copies, %d netmail routed (%s)", st.Exported, st.Forwarded, st.Routed, took)
+			kept := ""
+			if st.Delivered > 0 {
+				kept = fmt.Sprintf("; %d netmail to this system kept here", st.Delivered)
+			}
+			l.Printf("scan: exported %d messages; %d echomail copies, %d netmail routed%s (%s)", st.Exported, st.Forwarded, st.Routed, kept, took)
 		},
 	},
 	{

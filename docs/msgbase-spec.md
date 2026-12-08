@@ -492,7 +492,9 @@ it; how is outside this specification.
 
 When the tosser has packed a `local` message for its links, it sets
 `state = 'exported'` and `exported_at` in the same transaction that
-records the outgoing packet in its own state. It MUST NOT change the
+records the outgoing packet in its own state. Netmail written to one of
+the system's own addresses is not packed or routed: it has arrived, and
+the tosser only marks it `exported`. It MUST NOT change the
 message's `text`: the SEEN-BY and PATH lines it adds go only into the
 exported copy.
 

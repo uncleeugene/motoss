@@ -36,6 +36,7 @@ type Stats struct {
 	Forwarded   int `json:"forwarded,omitempty"`    // echomail copies sent to links
 	Routed      int `json:"routed,omitempty"`       // netmail sent on to other systems
 	Exported    int `json:"exported,omitempty"`     // local messages exported
+	Delivered   int `json:"delivered,omitempty"`    // local netmail to this system, kept here
 	Purged      int `json:"purged,omitempty"`       // old messages removed
 	FilesPurged int `json:"files_purged,omitempty"` // old files removed from file areas
 	Areafix     int `json:"areafix,omitempty"`      // areafix requests processed
@@ -746,7 +747,9 @@ func (t *Tosser) netmail(b msgbase.Base, m *pkt.Message, msg *msgbase.Message, l
 // ---- export ----------------------------------------------------------------
 
 // Export sends the messages written locally (state "local") and marks them
-// exported, in one transaction.
+// exported, in one transaction. Netmail written to one of this system's
+// own addresses is not routed (a catch-all route would send it to the
+// uplink): it has arrived, and is only marked exported.
 func (t *Tosser) Export(st *Stats) error {
 	pending, err := t.base.Pending()
 	if err != nil || len(pending) == 0 {
@@ -775,6 +778,11 @@ func (t *Tosser) Export(st *Stats) error {
 			dest, err := ftn.ParseAddr(m.DestAddr)
 			if err != nil {
 				st.Warnings = append(st.Warnings, fmt.Sprintf("local netmail %d has no valid destination; not sent", m.ID))
+				continue
+			}
+			if t.cfg.isOurs(dest) {
+				done = append(done, m.ID)
+				st.Delivered++
 				continue
 			}
 			via, flavor, err := t.routeLocal(dest, m.Attr)
